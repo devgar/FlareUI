@@ -1,0 +1,3 @@
+# Tools for the tests and tools/install.ps1, installed per user by mise (https://mise.jdx.dev): `mise install`
+[tools]
+luajit = "2.1.1744318430"
