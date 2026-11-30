@@ -1021,22 +1021,8 @@ local function SpellbookOpen()
     return book and book:IsVisible() or false
 end
 
--- editMode, spellbook: read once per pass by the caller, not once per member
-local function CheckMember(data, editMode, spellbook, ruleCache)
-    if editMode then return true end
-    -- the chat decides with its own reasons (typing, New Messages, its Fade Delay): Chat.lua FadeHold
-    if data.hold then return data.hold(ShowRule(data.show, ruleCache), data.mouseOK) end
-    local fcmState = ns.ActionBars and ns.ActionBars.fcm
-    -- every action bar shows while something is dragged onto them, or the spellbook is open
-    if data.isBar and ((fcmState and fcmState.wasDragging) or spellbook) then return true end
-    if data.fcm then
-        return (fcmState and fcmState.unlockMode) or ShowRule(data.show, ruleCache) or (data.mouseOK and data.frame:IsMouseOver()) or false
-    end
-    if ShowRule(data.show, ruleCache) then return true end
-    -- shown while its own settings page is open
-    if data.owner and data.owner.IsSettingsPreview and data.owner:IsSettingsPreview() then return true end
-    -- the totem bar's flyout (a totem's list) stands above the bar: shown while it's open
-    if data.key == "totem" and _G.MultiCastFlyoutFrame and _G.MultiCastFlyoutFrame:IsShown() then return true end
+-- Whether the pointer brings a member back: Mouseover ticked, and the pointer over it
+local function PointerOver(data)
     -- the pointer counts only with Mouseover ticked
     if not data.mouseOK then return false end
     if data.key == "quest" and ns.ObjectiveTracker.IsMouseOverExtras and ns.ObjectiveTracker:IsMouseOverExtras() then return true end
@@ -1053,6 +1039,30 @@ local function CheckMember(data, editMode, spellbook, ruleCache)
         end
     end
     return false
+end
+
+-- Extension points (VisibilityLink.lua): a group's members, and whether the pointer is on one of them.
+-- Visibility.GroupRule(groupName), when set, is one more reason to hold a group shown.
+Visibility.PointerOver = PointerOver
+function Visibility.GroupMembers(groupName) return Fader.groups[groupName] end
+
+-- editMode, spellbook: read once per pass by the caller, not once per member
+local function CheckMember(data, editMode, spellbook, ruleCache)
+    if editMode then return true end
+    -- the chat decides with its own reasons (typing, New Messages, its Fade Delay): Chat.lua FadeHold
+    if data.hold then return data.hold(ShowRule(data.show, ruleCache), data.mouseOK) end
+    local fcmState = ns.ActionBars and ns.ActionBars.fcm
+    -- every action bar shows while something is dragged onto them, or the spellbook is open
+    if data.isBar and ((fcmState and fcmState.wasDragging) or spellbook) then return true end
+    if data.fcm then
+        return (fcmState and fcmState.unlockMode) or ShowRule(data.show, ruleCache) or (data.mouseOK and data.frame:IsMouseOver()) or false
+    end
+    if ShowRule(data.show, ruleCache) then return true end
+    -- shown while its own settings page is open
+    if data.owner and data.owner.IsSettingsPreview and data.owner:IsSettingsPreview() then return true end
+    -- the totem bar's flyout (a totem's list) stands above the bar: shown while it's open
+    if data.key == "totem" and _G.MultiCastFlyoutFrame and _G.MultiCastFlyoutFrame:IsShown() then return true end
+    return PointerOver(data)
 end
 
 -- an event may have changed a condition: every group is checked again this frame
@@ -1119,6 +1129,7 @@ Fader.UpdateScript = function(self, elapsed)
             for _, data in ipairs(members) do
                 if CheckMember(data, editMode, spellbook, self.ruleCache) then groupShouldShow = true break end
             end
+            if not groupShouldShow and Visibility.GroupRule and Visibility.GroupRule(groupName) then groupShouldShow = true end
 
             if not self.delays[groupName] then self.delays[groupName] = 0 end
             -- (plus the group's Fade Delay: the longest of its members')
@@ -1411,6 +1422,12 @@ local function BuildElementSettings(key)
             desc = L["The chat's frame, tabs and buttons fade as set, but the messages stay. Works with any Visibility."],
         }
     end
+    -- Linked Group (VisibilityLink.lua): last, so the rows above keep their numbers
+    local link = Visibility.LinkRow and Visibility.LinkRow(key)
+    if link then
+        rows[#rows + 1] = link
+        rows.link = link
+    end
     return rows
 end
 
@@ -1431,7 +1448,10 @@ function Visibility:UnitFrameSettings(unit)
     -- rows: 1 Fade Group, 2 Visibility, 3 Show Speed, 4 Hide Speed, 5 Faded Opacity, 6 Opacity
     -- the two speeds on every unit frame, in a fade group or not
     local kept = {}
-    if not (e and e.noGroup) then kept[#kept + 1] = rows[1] end
+    if not (e and e.noGroup) then
+        kept[#kept + 1] = rows[1]
+        if rows.link then kept[#kept + 1] = rows.link end
+    end
     kept[#kept + 1] = rows[2]
     kept[#kept + 1] = rows[3]
     kept[#kept + 1] = rows[4]
@@ -1884,7 +1904,7 @@ function Visibility:ElementShown(key)
     for _, data in ipairs(members) do
         if CheckMember(data, editMode, spellbook) then return true end
     end
-    return false
+    return Visibility.GroupRule and Visibility.GroupRule(groupName) or false
 end
 
 -- the meter's (DamageMeter.lua), a frame later: Refresh can run inside its own checks
