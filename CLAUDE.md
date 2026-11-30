@@ -1,0 +1,69 @@
+# CLAUDE.md: devgar/FlareUI (fork of malkkav/FlareUI)
+
+FlareUI is a UI addon for World of Warcraft: Forever, written in Lua. This is a fork. The upstream author
+said no more features will be accepted, so the fork keeps our own changes. Upstream's own `AGENTS.md` and
+`CONTRIBUTING.md` still apply to code and tests: read them.
+
+## Branches (rules)
+
+- `main`: exact mirror of upstream. Only `git merge --ff-only upstream/main`. Never commit here.
+- `pr/visibility-hooks`: `main` + the extension points (what would be proposed upstream). Rebase it on
+  `main`; rewriting is fine here (`git push --force-with-lease`).
+- `plus`: `main` + a merge of `pr/visibility-hooks` + Linked Group (`Modules/VisibilityLink.lua`) + Mirror
+  Bars on the Player frame. Update it by **merging** `main` and `pr/*`, never by rebasing: releases are
+  tagged here. Never merge `plus` into `pr/*`.
+- Do not push to `malkkav/FlareUI`. Do not open issues or PRs upstream unless asked.
+- Do not create tags unless asked: upstream's `release.yml` fires on any tag.
+- Do not touch `CHANGELOG.md` or the version in `FlareUI.toc`.
+
+## Syncing with upstream
+
+    git fetch --no-tags upstream
+    git checkout main && git merge --ff-only upstream/main && git push origin main
+    git checkout pr/visibility-hooks && git rebase main     # run the tests, then push --force-with-lease
+    git checkout plus && git merge main && git merge pr/visibility-hooks    # run the tests
+
+`git config rerere.enabled true` is on. In a conflict in `Locales/enUS.lua`: it is generated and upstream's
+committed copy lags the generator, so do not take the regenerated file. Keep upstream's and add only our own
+`L[...]` lines (Linked Group and its description).
+
+## Tests
+
+Needs a LuaJIT binary on PATH: `mise install` provides it per user from `mise.toml` (no system install), then
+run the loop inside `mise exec -- pwsh` or call `mise exec -- luajit`. Each file in `tools/tests/` prints a PASS
+line or exits non-zero:
+
+    Get-ChildItem tools/tests/*.lua | Where-Object Name -ne 'perf-helpers.lua' |
+        ForEach-Object { luajit $_.FullName; if ($LASTEXITCODE) { "FAILED: $($_.Name)" } }
+
+All of them must pass on `pr/visibility-hooks` and on `plus` before anything is pushed.
+
+## A test copy that lives next to the original
+
+`build-flareui-dev.sh` (bash) builds `dist/FlareUIDev.zip`: it renames the folder and TOC, rewrites the
+`Interface\AddOns\FlareUI\...` paths, renames the saved variables (`FlareUI2_DB` -> `FlareUIDev2_DB`,
+`FlareUI_DB` -> `FlareUIDev_DB`), drops the Curse and Wago project IDs and titles it "FlareUI Dev". Only one of
+the two may be enabled in game at a time (the globals are the same).
+
+**Never overwrite or delete the user's original `AddOns\FlareUI` folder**: it is managed by the CurseForge app.
+
+## Task: `tools/install.ps1` (PowerShell, tested on this machine)
+
+Installs from this clone into the game's AddOns folder:
+
+1. Find the Forever AddOns folder. Try the usual places under the Battle.net install
+   (`...\World of Warcraft\_forever_\Interface\AddOns`, `_classic_beta_`, `forever`); otherwise ask once and
+   keep the answer in an untracked local file. `-AddOnsPath` overrides everything.
+2. Build the `FlareUIDev` copy from the working tree with the same rules as `build-flareui-dev.sh` (a
+   PowerShell port) and mirror it into `AddOns\FlareUIDev` (`robocopy /MIR`). It copies and transforms, so it
+   cannot be a junction. Never touch `AddOns\FlareUI`.
+3. Do the same for `FlareUIPlus` from its own clone (`-PlusPath`): robocopy without `.git`, `tests`, `dist`
+   and `build.sh`.
+4. Support `-DryRun`. Be idempotent. Say what it did. Warn if it can tell that the game is running.
+5. Verify the result: the TOC exists, no `AddOns\FlareUI\` path is left in the `FlareUIDev` copy, and every
+   Lua file in it parses (`luajit -bl`).
+
+## Reporting
+
+Work on a branch, commit with clear messages and say what was and was not tested (in game or only the Lua
+tests). The assistant on claude.ai reads this repo through the GitHub connector.
