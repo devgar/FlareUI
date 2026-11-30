@@ -132,6 +132,7 @@ ns.Chat = {
     FadeHold = function(show) return show or state.typing end,
 }
 ui:load("Modules/Visibility.lua", ns)
+ui:load("Modules/VisibilityLink.lua", ns)
 local vis, moduleEvents = ns.Visibility, {}
 function vis:RegisterEvent(event, method) moduleEvents[event] = method end
 assert(vis:ShouldLoad())
@@ -434,6 +435,82 @@ do
     run(0.5)
     assert(near(b:GetAlpha(), 0.05) and vis:ElementShown("bar2") == false, "and lets it go")
     vis.GroupRule, vis.LinkRow = savedRule, savedRow
+    vis:SetGroup("bar2", 0)
+end
+
+-- Linked Group: pointing at either group of a pair shows both, and each fades back to its own Faded Opacity
+do
+    vis:SetFadeDelay("bar1", 0)
+    vis:SetShow("bar1", "mouseover")
+    vis:SetElementFade("bar1", "fadeIn", "instant")
+    vis:SetElementFade("bar1", "fadeOut", "instant")
+    vis:SetElementFade("bar1", "minAlpha", 20)
+    vis:SetGroup("bar2", 2)
+    vis:SetShow("bar2", "mouseover")
+    vis:SetElementFade("bar2", "minAlpha", 5)
+    assert(vis:GetLinkedGroup("bar1") == 0 and vis:GetLinkedGroup("bar2") == 0, "no link to start")
+    assert(near(run(0.5), 0.05) and near(a:GetAlpha(), 0.2))
+    a.mouseOver = true
+    run(0.2)
+    assert(a:GetAlpha() == 1 and near(b:GetAlpha(), 0.05), "unlinked groups stay independent")
+    a.mouseOver = false
+    run(0.5)
+
+    vis:SetLinkedGroup("bar1", 2)
+    assert(vis:GetLinkedGroup("bar1") == 2 and vis:GetLinkedGroup("bar2") == 1, "read from either side")
+    assert(db.groups[1].link == 2 and db.groups[2].link == nil, "a pair is stored once")
+    a.mouseOver = true
+    run(0.2)
+    assert(a:GetAlpha() == 1 and b:GetAlpha() == 1, "the pointer on one group shows the other")
+    a.mouseOver = false
+    run(0.5)
+    assert(near(a:GetAlpha(), 0.2) and near(b:GetAlpha(), 0.05), "each back to its own Faded Opacity")
+    b.mouseOver = true
+    run(0.2)
+    assert(a:GetAlpha() == 1 and b:GetAlpha() == 1, "and the other way round")
+    b.mouseOver = false
+    run(0.5)
+
+    -- only a group with Mouseover ticked is brought by the pointer: the link doesn't give it that
+    vis:SetShow("bar2", "combat")
+    b.mouseOver = true
+    run(0.3)
+    assert(near(a:GetAlpha(), 0.2) and near(b:GetAlpha(), 0.05), "no Mouseover on the pointed group: nothing shows")
+    b.mouseOver = false
+    a.mouseOver = true
+    run(0.2)
+    assert(a:GetAlpha() == 1 and b:GetAlpha() == 1, "the other group's pointer still shows it")
+    a.mouseOver = false
+    vis:SetShow("bar2", "mouseover")
+    run(0.5)
+
+    -- a group links to one other: a new link replaces the old one on both sides
+    vis:SetGroup("uf_player", 3)
+    vis:SetLinkedGroup("uf_player", 2)
+    assert(vis:GetLinkedGroup("bar2") == 3 and vis:GetLinkedGroup("bar1") == 0 and db.groups[1].link == nil)
+    vis:SetLinkedGroup("uf_player", 3)
+    assert(vis:GetLinkedGroup("uf_player") == 0, "a group can't link to itself")
+
+    -- the dialog's row: on a frame that can join a group, only while it is in one
+    local function linkRow(rows)
+        for _, row in ipairs(rows) do if row.name == "Linked Group" then return row end end
+    end
+    local row = assert(linkRow(vis:UnitFrameSettings("player")))
+    assert(not row.hidden() and row.get() == 0)
+    row.set(nil, 2)
+    assert(vis:GetLinkedGroup("uf_player") == 2 and row.get() == 2)
+    row.set(nil, 0)
+    assert(vis:GetLinkedGroup("uf_player") == 0 and vis:GetLinkedGroup("bar2") == 0 and db.groups[3].link == nil)
+    vis:SetGroup("uf_player", 0)
+    assert(row.hidden() and vis:GetLinkedGroup("uf_player") == 0)
+    assert(not linkRow(vis:UnitFrameSettings("target")) and not linkRow(vis:PlayerCastSettings()))
+
+    vis:SetLinkedGroup("bar1", 0)
+    assert(vis:GetLinkedGroup("bar1") == 0 and vis:GetLinkedGroup("bar2") == 0 and db.groups[2].link == nil)
+    a.mouseOver = true
+    run(0.2)
+    assert(a:GetAlpha() == 1 and near(b:GetAlpha(), 0.05), "unlinked again: independent")
+    a.mouseOver = false
     vis:SetGroup("bar2", 0)
 end
 

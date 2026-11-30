@@ -1198,6 +1198,7 @@ L["Linen Cloth"] = true
 L["Lines"] = true
 L["Lines fade one by one, oldest first, Fade Delay seconds after they arrive. Pointing at the chat or typing brings them back."] = true
 L["Link Pet Frame"] = true
+L["Linked Group"] = true
 L["Links"] = true
 L["Live Preview"] = true
 L["Log in on your other characters to list them."] = true
@@ -1607,6 +1608,7 @@ L["Players' health bars in their class colour. Off: green. NPCs keep their react
 L["Playstyle"] = true
 L["Point at a zone on a continent map to see its level range under its name, coloured for your level."] = true
 L["Point at any option to see what it does."] = true
+L["Pointing at this group also shows the linked group, and the other way round. Each group keeps its own Visibility, Show Speed, Hide Speed and Faded Opacity."] = true
 L["Poisons, sharpening stones, oils and shaman weapon spells, at the start of the buffs. They follow Hide Buffs too."] = true
 L["Poor Old Blanchy"] = true
 L["Pop Out"] = true

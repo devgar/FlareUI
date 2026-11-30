@@ -65,6 +65,7 @@ Modules\ActionBars.lua
 Modules\ProcGlow.lua
 Modules\XPBar.lua
 Modules\Visibility.lua
+Modules\VisibilityLink.lua
 Modules\BarText.lua
 Modules\UnitFrames.lua
 Modules\UnitFramesRing.lua
