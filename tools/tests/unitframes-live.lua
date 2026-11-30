@@ -329,6 +329,47 @@ ui.time = 110
 player.FsrSpark:RunScript("OnUpdate", 4)
 assert(not player.FsrSpark:IsShown())
 
+-- Mirror Bars on the player frame: off to start (nothing changes for a saved layout); on, the bars fill
+-- from the right and both sparks cross the other way
+do
+    local function row(frame, name)
+        for _, setting in ipairs(settings[frame]) do if setting.name == name then return setting end end
+    end
+    local mirror = assert(row(player, "Mirror Bars"), "the player frame offers Mirror Bars")
+    assert(mirror.default == false and mirror.get() == false and playerDb.mirror == nil)
+    assert(not player.Health:GetReverseFill() and not player.Power:GetReverseFill())
+    assert(row(target, "Mirror Bars").get() == true, "the target frame keeps its own")
+    local saved = ui.time
+    mirror.set("Modern", true)
+    assert(playerDb.mirror == true and mirror.get() == true)
+    assert(player.Health:GetReverseFill() and player.Power:GetReverseFill(), "the bars fill from the right")
+    local function near(a, b) return math.abs(a - b) < 0.001 end
+    ui.time = 120
+    state.gcd = { startTime = 120, duration = 1.5 }
+    UF.Gcd.events:RunScript("OnEvent", "SPELL_UPDATE_COOLDOWN")
+    ui.time = 120.375
+    player.GcdSpark:RunScript("OnUpdate", 0.375)
+    assert(near(select(4, player.GcdSpark.Spark:GetPoint()), player.Power:GetWidth() * 0.75), "the GCD spark starts at the right")
+    ui.time = 125
+    player.GcdSpark:RunScript("OnUpdate", 4.625)
+    assert(not player.GcdSpark:IsShown())
+    ui.time = 130
+    ui:emit("UNIT_SPELLCAST_SUCCEEDED", "player", "instant", 10)
+    assert(player.FsrSpark:IsShown())
+    ui.time = 132.5
+    player.FsrSpark:RunScript("OnUpdate", 2.5)
+    assert(near(select(4, player.FsrSpark.Spark:GetPoint()), player.Power:GetWidth() * 0.5))
+    ui.time = 133.5
+    player.FsrSpark:RunScript("OnUpdate", 1)
+    assert(near(select(4, player.FsrSpark.Spark:GetPoint()), player.Power:GetWidth() * 0.3), "the Five-Second Rule spark too")
+    ui.time = 140
+    player.FsrSpark:RunScript("OnUpdate", 6.5)
+    assert(not player.FsrSpark:IsShown())
+    mirror.set("Modern", false)
+    assert(playerDb.mirror == false and not player.Health:GetReverseFill() and not player.Power:GetReverseFill())
+    ui.time = saved
+end
+
 local width
 for _, setting in ipairs(settings[player]) do if setting.name == "Width" then width = setting end end
 assert(width and width.get() == 220)
