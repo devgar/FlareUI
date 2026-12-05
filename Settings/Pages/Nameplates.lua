@@ -23,8 +23,9 @@ end
 -- The hovered row adds its own state.
 local PIN = { hover = nil, scale = 1.5, kind = "enemyNpc" }
 -- (players and NPCs split again; Minions are part of Minor)
-local KINDS = { { "enemyPlayer", L["Enemy Player"] }, { "enemyNpc", L["Enemy NPC"] }, { "friendlyPlayer", L["Friendly Player"] },
-                { "friendlyNpc", L["Friendly NPC"] }, { "minor", L["Minor"] } }
+-- (Malkkav 12-02) friendly before enemy, players before NPCs; Minor reads Minor NPC
+local KINDS = { { "friendlyPlayer", L["Friendly Player"] }, { "enemyPlayer", L["Enemy Player"] }, { "friendlyNpc", L["Friendly NPC"] },
+                { "enemyNpc", L["Enemy NPC"] }, { "minor", L["Minor NPC"] } }
 local PRESETS = { { "full", L["Full"] }, { "compact", L["Simple"] }, { "tiny", L["Minimal"] }, { "name", L["Name Only"] },
                   { "custom", L["Custom"] } }
 local function Named(list, key) for _, e in ipairs(list) do if e[1] == key then return e[2] end end return key end
@@ -445,7 +446,7 @@ S:Module{ key = "np", group = "combat", order = 5,   -- (first in Combat)
         end,
         hover = function(key) ns.NameplatesPinned.Hover(key) end,
         -- shown while no setting is under the mouse
-        idle = { L["How It Works"], L["* Pick the plate type to change in Plate Types: enemy or friendly players, enemy or friendly NPCs, or Minor (minor mobs, pets, totems and guardians).\n* The first four tabs change that type. Pick its Preset at their top; change any setting and it becomes Custom.\n* Live Preview shows everything the plate can show. Test in Game puts it on the plates around you."] },
+        idle = { L["How It Works"], L["* Pick the plate type to change in Plate Types: enemy or friendly players, enemy or friendly NPCs, or Minor NPC (minor mobs, pets, totems and guardians).\n* The first four tabs change that type. Pick its Preset at their top; change any setting and it becomes Custom.\n* Live Preview shows everything the plate can show. Test in Game puts it on the plates around you."] },
     } }
 
 -- the default preset's value of a per-type setting (what Reset brings back)
@@ -895,13 +896,15 @@ local function TypeSwitch(path, key)
 end
 do
     local get, set = TypeSwitch("nameplates.comboPoints", "combo")
+    -- (Malkkav 12-02) friendly plates never carry combo points: both rows hidden on the friendly types
+    local function Friendly() return PIN.kind == "friendlyPlayer" or PIN.kind == "friendlyNpc" end
     Row{ key = "np.comboPoints", tab = "extras", section = "np.marks", half = true, apply = Refresh,
-        get = get, set = set, resetValue = function() return false end }
+        get = get, set = set, resetValue = function() return false end, hidden = Friendly }
     -- Combo Point Scale (per type, 100%: the size the plate's Width gives; JANGIREY 11-30). Malkkav 11-30: right
     -- after the Combo Points switch, and hidden (not greyed) while it is off. rank 3.5: after the switches (3),
     -- of which Combo Points is the last added, as sliders (2) would otherwise go first
     Row{ key = "np.comboScale", kind = "range", choices = Steps(50, 200, 10, function(v) return v .. "%" end),
-        tab = "extras", section = "np.marks", apply = Refresh, rank = 3.5, hidden = function() return not get() end,
+        tab = "extras", section = "np.marks", apply = Refresh, rank = 3.5, hidden = function() return Friendly() or not get() end,
         get = function() return TV("comboScale") or 100 end,
         set = function(v) local np = NP() if np then np.TypeSet(PIN.kind, "comboScale", v) end end,
         resetValue = function() return 100 end }
@@ -939,8 +942,8 @@ Row{ key = "np.role", kind = "choice", path = "role", choices = { "auto", "tank"
         Refresh()
     end }
 -- Threat Effects: Threat Glow, Aggro Flash and Threat Scale (each the type's own switch) as toggles
-local THREAT_FX = { { "glow", "threatGlow" }, { "flash", "aggroFlash" }, { "scale", "threatScale" }, { "safe", "threatSafe" } }
-local THREAT_FX_SPEC = { exclusive = { "none" }, tokens = { "glow", "flash", "scale", "safe" }, empty = "none" }
+local THREAT_FX = { { "glow", "threatGlow" }, { "flash", "aggroFlash" }, { "scale", "threatScale" }, { "safe", "threatSafe" }, { "keep", "threatKeepHeld" } }
+local THREAT_FX_SPEC = { exclusive = { "none" }, tokens = { "glow", "flash", "scale", "safe", "keep" }, empty = "none" }
 local function TypeToggles(list, spec, defaults)
     return function()
         local on = {}
@@ -959,7 +962,7 @@ end
 do
     local get, set, reset = TypeToggles(THREAT_FX, THREAT_FX_SPEC)
     Row{ key = "np.threatEffects", kind = "dropdown", tab = "extras", section = "np.threatSection", toggles = THREAT_FX_SPEC,
-        choices = { "none", { divider = true }, "glow", "flash", "scale", "safe" }, get = get, set = set, resetValue = reset }
+        choices = { "none", { divider = true }, "glow", "flash", "scale", "safe", "keep" }, get = get, set = set, resetValue = reset }
 end
 -- (a switch before; Always and Off keep its saved true and false)
 Row{ key = "np.threatPercent", kind = "choice", choices = { "off", "groups", "instances", "always" }, tab = "extras", section = "np.threatSection",
@@ -1079,6 +1082,9 @@ Row{ key = "np.buffMax", kind = "range", path = "buffMax", choices = Steps(1, 16
 Row{ key = "np.debuffs", kind = "dropdown", path = "debuffs", tab = "auras", section = "np.debuffSection",
     choices = { "off", "all", { divider = true }, "mine", "dispel" },
     toggles = { exclusive = { "off", "all" }, tokens = { "mine", "dispel" }, empty = "all" } }
+-- Hide Debuffs: the same choices, in the Debuffs section where Hide Buffs sits in Buffs
+Row{ key = "np.hideDebuffs", kind = "choice", path = "hideDebuffs", choices = { "OFF", "PERMANENT", "900", "600", "300", "60" },
+    tab = "auras", section = "np.debuffSection", disabled = function() return TV("debuffs") == "off" end }
 Row{ key = "np.debuffSize", kind = "range", path = "debuffSize", choices = Steps(12, 50, 1), tab = "auras", section = "np.debuffSection",
     disabled = function() return TV("debuffs") == "off" end }
 Row{ key = "np.debuffMax", kind = "range", path = "debuffMax", choices = Steps(1, 16, 1), tab = "auras", section = "np.debuffSection",

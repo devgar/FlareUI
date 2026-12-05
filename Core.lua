@@ -622,7 +622,7 @@ local defaults = {
             procGlow = true,            -- Blizzard's proc glow on reaction abilities and flagged procs
             buttonArt = true,
             stopAutoAddSpells = true,
-            borderlessMenu = false,     -- Borderless Micro Menu: no frame art round the micro menu
+            borderlessMenu = false,     -- Collapsible Micro Menu: no frame art, plus an arrow that folds the menu
             -- Collapsible Bag Bar: no frame art or dividers on the bag bar, and an arrow folds the bag slots
             -- away
             collapsibleBags = false,
@@ -833,7 +833,7 @@ local defaults = {
                 -- the main tank frames: their own size, and these of their own (the rest is the raid's)
                 mainTanks = { enabled = true, w = 182, h = 60, spacing = 18,
                               buffs = "INSIDE_LEFT", debuffs = "INSIDE_RIGHT", auraSize = 14,
-                              hideBuffs = "OFF", onlyMyBuffs = true, dispellableOnly = false },
+                              hideBuffs = "OFF", hideDebuffs = "OFF", onlyMyBuffs = true, dispellableOnly = false },
                 powerHeight = 0, healthText = "none", texture = "FlareUI Dark", border = "FlareUI Thin",
                 debuffs = "INSIDE_RIGHT", buffs = "INSIDE_LEFT", dispels = "INSIDE_BOTTOMRIGHT",
                 auraSize = 12, dispelHighlight = "mine",
@@ -848,7 +848,7 @@ local defaults = {
                 healthText = "percent", powerText = "value", showLevel = true, portrait = false, raidIcon = true,
                 mirror = true, onlyMyDebuffs = true, absorbTexture = "FlareUI Striped",
                 texture = "FlareUI Dark", border = "FlareUI Thick",
-                debuffs = "INSIDE_TOPRIGHT", buffs = "INSIDE_TOPLEFT", auraSize = 16, hideBuffs = "OFF",
+                debuffs = "INSIDE_TOPRIGHT", buffs = "INSIDE_TOPLEFT", auraSize = 16, hideBuffs = "OFF", hideDebuffs = "OFF",
                 castbar = true, castHeight = 14, castTexture = "FlareUI Dark", castBorderTexture = "FlareUI Thin", castIcon = true, castTimer = true,
                 threatGlow = true,          -- Threat Glow (Look): the player's threat on the boss
             },
@@ -894,7 +894,7 @@ local defaults = {
                                  texture = "FlareUI Dark", border = "FlareUI Thin",
                                  absorbTexture = "FlareUI Striped",
                                  castbar = false, castbarPosition = "BOTTOM", castHeight = 12, castTexture = "FlareUI Dark", castBorderTexture = "FlareUI Thin", castIcon = true, castTimer = true,
-                                 buffs = "OFF", debuffs = "OFF", auraSize = 12, hideBuffs = "OFF",
+                                 buffs = "OFF", debuffs = "OFF", auraSize = 12, hideBuffs = "OFF", hideDebuffs = "OFF",
                                  threatGlow = true },   -- Threat Glow (Look; the styled pet only)
             },
         },
@@ -1121,6 +1121,7 @@ local defaults = {
             execute = "off",            -- Execute Range: off | auto | 20 | 25 | 30 | 35
             threatScale = false,        -- Threat Scale (tanks): lost mobs grow, held ones shrink a little
             threatSafe = false,         -- Safe Colour (damage / healer): a fighting mob on someone else turns green
+            threatKeepHeld = false,     -- Keep Mob Colour (tanks): a mob you hold keeps its normal colour (Threat Effects)
             nameOnlySize = 100,         -- Name Only Size (per type): the name on a Name Only plate, in % of the Name Only font
             comboPoints = false,        -- combo point gems under your target's plate (each type can switch it off)
             questMarks = true,          -- quest mark on enemies an active quest needs (each type can switch it off)
@@ -1163,6 +1164,7 @@ local defaults = {
             debuffSize = 20, debuffMax = 6,
             buffs = "purge",            -- Buffs: off | all, or toggles "purge,important,mine"
             hideBuffs = "OFF",          -- Hide Buffs: OFF | PERMANENT | longest full duration in seconds (as the unit frames)
+            hideDebuffs = "OFF",        -- Hide Debuffs: the same choices for debuffs
             buffSize = 16, buffMax = 3,
             cc = true, ccSize = 28,     -- Crowd Control: one big icon right of the bar
             -- Auras (per type, the unit frames' four): Aura Icon Shape square | round, Aura Swipe none |
@@ -2020,7 +2022,10 @@ function ns.ScaleGameFonts(k)
         local font = type(name) == "string" and _G[name] or name
         -- FlareUI's own (the settings window's) keep their sizes
         local ours = type(name) == "string" and name:find("^FlareUI")
-        if not ours and type(font) == "table" and font.GetFont and font.SetFont then
+        -- (Pat 12-02) Blizzard's combat text fonts are drawn at a set height (SetTextHeight), never their own size:
+        -- scaled, the letters spread apart ("E n t e r i n g  C o m b a t"), so they keep theirs
+        local sized = type(name) == "string" and (name:find("^SystemFont_World") or name:find("CombatText"))
+        if not ours and not sized and type(font) == "table" and font.GetFont and font.SetFont then
             local path, size, flags = font:GetFont()
             if path and type(size) == "number" and size > 0 then found[#found + 1] = { font, path, size, flags } end
         end
@@ -2250,7 +2255,8 @@ do
         -- every debuff on yourself is yours to see: Only My Debuffs is for other units, and only enemies
         local mine = udb.onlyMyDebuffs and unit ~= "player"
         lanes[1] = { key = "debuffs", kind = "debuffs", place = udb.debuffs, isDebuff = true,
-                     filter = "HARMFUL", enemyFilter = mine and "HARMFUL|PLAYER" or nil }
+                     filter = "HARMFUL", enemyFilter = mine and "HARMFUL|PLAYER" or nil,
+                     candidates = AP.HideBuffs(udb.hideDebuffs, editing) }   -- (Hide Debuffs: the same rule)
         -- Highlight Purgeable Buffs (target, focus): the buffs you or your group can purge or dispel
         -- lead the row with Blizzard's stealable border, the rest follow on the same row. The client
         -- decides from the filter, so secret auras sort too. Not in Edit Mode (one sample row).
@@ -2336,7 +2342,8 @@ do
             -- an enemy: every buff on it, and only the player's debuffs (damage over time, sunders);
             -- plain rules on every place, as the target frame
             lanes[1] = { key = "debuffs", kind = "debuffs", place = st.debuffs, isDebuff = true, policy = "none",
-                         filter = st.onlyMyDebuffs == false and "HARMFUL" or "HARMFUL|PLAYER" }
+                         filter = st.onlyMyDebuffs == false and "HARMFUL" or "HARMFUL|PLAYER",
+                         candidates = AP.HideBuffs(st.hideDebuffs, opts.editing) }
             -- Highlight Purgeable Buffs (boss tiles): as on the target frame, purgeable buffs and
             -- enrages (Frenzy: Tranquilizing Shot) first with the stealable border, the rest after
             local candidates = AP.HideBuffs(st.hideBuffs, opts.editing)
@@ -2356,20 +2363,22 @@ do
         -- "processDispellable" policy; the dispel icons, in their own place, keep the usual rules.
         lanes[#lanes + 1] = { key = "debuffs", kind = "debuffs", place = st.debuffs, isDebuff = true,
                               policy = st.dispellableOnly and "processDispellable" or "process",
-                              filter = "HARMFUL" }
+                              filter = "HARMFUL", candidates = AP.HideBuffs(st.hideDebuffs, opts.editing) }
         if dispelIcons then
             lanes[#lanes + 1] = { key = "dispels", kind = "dispels", place = opts.dispelPlace, isDebuff = true, policy = "process",
                                   filter = "HARMFUL", candidates = processed and { processedAuraType = processed.Dispel } }
         end
-        -- Only My Buffs: on unless set false = the PLAYER filter (buffs you and your pet / totems put up); off shows
-        -- everyone's. (12-01 audit GF-1, ruru's missing totem buffs) Blizzard's raid rule (ProcessAura, Buff type)
-        -- was stacked on top before: it also needs the caster to be you and the spell one you can cast, so a
-        -- totem's buff failed it; it rebuilt every tile's buffs at each fight's start and end too. Every proven
-        -- group frame filters "mine" with PLAYER alone.
+        -- Only My Buffs: on unless set false = Blizzard's raid rules (ProcessAura, Buff type) + PLAYER, as its
+        -- own raid frames: no self-only buffs (Find Herbs), and long buffs (Mark of the Wild) only out of a fight,
+        -- so the tiles are rebuilt at each fight's start and end. Off shows everyone's, which needs the plain policy.
+        -- (7.2 had PLAYER alone, for totem buffs (audit GF-1); players missed Blizzard's rules: DanielOKT 12-02.
+        -- Totem buffs follow Blizzard's rules again.)
         local onlyMine = st.onlyMyBuffs ~= false
-        lanes[#lanes + 1] = { key = "buffs", kind = "buffs", place = st.buffs, isDebuff = false, policy = "none",
+        lanes[#lanes + 1] = { key = "buffs", kind = "buffs", place = st.buffs, isDebuff = false,
+                              policy = onlyMine and "process" or "none",
                               filter = onlyMine and "HELPFUL|PLAYER" or "HELPFUL",
-                              candidates = AP.HideBuffs(st.hideBuffs, opts.editing) }
+                              candidates = AP.HideBuffs(st.hideBuffs, opts.editing,
+                                  (onlyMine and processed) and { processedAuraType = processed.Buff } or nil) }
         -- Blizzard's raid rules keep only a sample or two of Edit Mode's auras: there the buffs and debuffs take plain rules, so all
         -- of Blizzard's samples show and the Amount can be seen. The dispel icons keep theirs.
         if opts.editing then
@@ -2947,7 +2956,7 @@ do
         "Bar Texture", "Border", "Absorb Texture",
         -- the Cast Bar section's rows have no prefix: placed by their canon names
         "@Cast Bar Position", "@Cast Bar Texture", "@Cast Bar Border",
-        "Buffs", "Debuffs", "@Aura Sort By", "Hide Buffs", "Dispel Icons", "Dispel Highlight", "Aura Swipe", "Aura Timer",
+        "Buffs", "Debuffs", "@Aura Sort By", "Filter Buffs", "Filter Debuffs", "Dispel Icons", "Dispel Highlight", "Aura Swipe", "Aura Timer",
         "Pet Border", "Target Border",
         -- the merged toggle dropdowns (ns.MergeEditToggles): Show first in Cast Bar, Text in Text, then
         -- Bar Effects and Icons last of Look's dropdowns
@@ -3304,8 +3313,23 @@ do
 
     function C.Has(value, token, spec) return C.Set(value, spec)[token] == true end
 
+    -- spec.keep: extra ticks under a divider that the exclusive choices never clear (Tooltips' At the
+    -- Cursor: All Tooltips with Out of Combat). The value carries them after the rest: "all,outOfCombat".
+    -- Returns the value without them (spec.empty if nothing else) and the list of kept ticks.
+    function C.SplitKeep(value, spec)
+        local kept, rest = {}, {}
+        for token in (type(value) == "string" and value or ""):gmatch("[^,]+") do
+            if spec.keep[token] then kept[#kept + 1] = token else rest[#rest + 1] = token end
+        end
+        return #rest > 0 and table.concat(rest, ",") or spec.empty, kept
+    end
+
     -- whether the dropdown ticks this choice
     function C.Ticked(value, choice, spec)
+        if spec and spec.keep then
+            if spec.keep[choice] then return C.Has(value, choice) end
+            value = C.SplitKeep(value, spec)
+        end
         if IsExclusive(spec, choice) then return value == choice end
         if IsExclusive(spec, value) then return false end
         return C.Has(value, choice, spec)
@@ -3323,6 +3347,23 @@ do
 
     -- the value after a click on a choice: an exclusive one clears the rest, a token flips
     function C.Toggle(value, choice, spec)
+        if spec and spec.keep then
+            local rest, kept = C.SplitKeep(value, spec)
+            if spec.keep[choice] then
+                local on = not C.Has(value, choice)
+                local list = { rest }
+                for token in pairs(spec.keep) do
+                    if (token == choice and on) or (token ~= choice and C.Has(value, token)) then list[#list + 1] = token end
+                end
+                return table.concat(list, ",")
+            end
+            local plain = {}
+            for k, v in pairs(spec) do plain[k] = v end
+            plain.keep = nil
+            local base = C.Toggle(rest, choice, plain)
+            if #kept > 0 then base = base .. "," .. table.concat(kept, ",") end
+            return base
+        end
         if IsExclusive(spec, choice) then return choice end
         local set = IsExclusive(spec, value) and {} or C.Set(value, spec)
         -- spec.rivals: two choices that can't be ticked together; ticking one unticks the other

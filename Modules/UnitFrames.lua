@@ -856,7 +856,7 @@ end
 -- Which buffs a frame leaves out, by their full duration: one choice, as Blizzard's filter for a longest
 -- duration always leaves out the permanent ones too
 function UF.HideBuffsSetting(default, get, set)
-    return { name = L["Hide Buffs"], kind = LEM.SettingType.Dropdown, default = default,
+    return { name = L["Filter Buffs"], kind = LEM.SettingType.Dropdown, default = default,
         values = {
             { text = L["Off"], value = "OFF", isRadio = true },
             { text = L["Permanent"], value = "PERMANENT", isRadio = true },
@@ -867,6 +867,13 @@ function UF.HideBuffsSetting(default, get, set)
         },
         get = get, set = set,
         desc = L["Leaves long buffs off this frame:\n* Permanent: buffs with no duration\n* Longer Than: buffs whose full duration is longer, and permanent ones"] }
+end
+-- Hide Debuffs (Edvard, Malkkav 12-03): the same choices for debuffs, always right below Hide Buffs
+function UF.HideDebuffsSetting(default, get, set)
+    local row = UF.HideBuffsSetting(default, get, set)
+    row.name = L["Filter Debuffs"]
+    row.desc = L["Leaves long debuffs off this frame:\n* Permanent: debuffs with no duration\n* Longer Than: debuffs whose full duration is longer, and permanent ones"]
+    return row
 end
 
 -- Right below Absorb Texture
@@ -2071,12 +2078,43 @@ function UF.FlashInterrupted(cast, by, failed)
         UF.SetInterruptText(cast.Text, by)
     end
     cast.flashing = true
+    if cast.standalone then UF.ShakeCast(cast) end
     if cast.flashTimer then cast.flashTimer:Cancel() end
     cast.flashTimer = C_Timer.NewTimer(UF.INTERRUPT_HOLD, function()
         cast.flashTimer = nil
         UF.EndCastFlash(cast)
         cast:Hide()
     end)
+end
+
+-- (ipulse 12-02) Your own cast bar shakes when its cast is interrupted or fails, as Blizzard's player
+-- cast bar does (CastingBarMixin:PlayInterruptAnims, its InterruptShakeAnim): only while the game's UI
+-- Shake (Accessibility, ShakeStrengthUI) is above 0. Only the standalone Player Cast Bar (Malkkav 12-03), as
+-- Blizzard's: not the bar on the player frame, a target's or a plate's.
+-- Blizzard's steps: a 0.1 s pause, then four jumps 0.05 s apart that end where they started. Three
+-- times Blizzard's 1-2 px (Malkkav 12-03: too subtle on FlareUI's bar).
+UF.SHAKE_STEPS = { { -3, 3 }, { 3, -6 }, { 3, 6 }, { -3, -3 } }
+function UF.ShakeCast(cast)
+    local strength = tonumber(GetCVar and GetCVar("ShakeStrengthUI"))
+    if not (strength and strength > 0) or not cast.CreateAnimationGroup then return end
+    local anim = cast.fuiShake
+    if not anim then
+        anim = cast:CreateAnimationGroup()
+        local wait = anim:CreateAnimation("Translation")
+        wait:SetOrder(1)
+        wait:SetDuration(0.1)
+        wait:SetOffset(0, 0)
+        for i, step in ipairs(UF.SHAKE_STEPS) do
+            local jump = anim:CreateAnimation("Translation")
+            jump:SetOrder(i + 1)
+            jump:SetDuration(0)
+            jump:SetStartDelay(0.05)
+            jump:SetOffset(step[1], step[2])
+        end
+        cast.fuiShake = anim
+    end
+    anim:Stop()
+    anim:Play()
 end
 
 -- The cast bar's extras: on your own bar the latency zone and the pushback, on an enemy's the kick tick
@@ -2737,7 +2775,7 @@ local UpdateIndicators, UpdateHealPrediction, UpdateThreat   -- defined in 9
 local function PortraitFacesRight(unit)
     local isPlayer = UnitIsPlayer(unit)
     if not canaccessvalue(isPlayer) or isPlayer then return true end
-    local reaction = UnitReaction("player", unit)
+    local reaction = UnitReaction(unit, "player")
     if not canaccessvalue(reaction) or not reaction then return true end
     return reaction >= 5
 end
@@ -3985,20 +4023,32 @@ end
 
 -- PLUMBER's pet food menu is a button over Blizzard's happiness face (PetFrameHappiness), which sits in the
 -- parked pet frame: it moves onto the face shown here. Found by its own method; moved out of a fight only.
-function UF.PlumberPetFood(face)
+-- Plumber initializes modules on PLAYER_ENTERING_WORLD (after FlareUI's PLAYER_LOGIN), so before world entry
+-- we just remember UF.plumberFace for UF:PLAYER_ENTERING_WORLD, and once in-world we run at most one
+-- bounded next-frame retry per explicit call (never looping if Plumber never creates the button).
+function UF.PlumberPetFood(face, retrying)
     local home = _G.PetFrameHappiness
     if not (face and home and C_AddOns.IsAddOnLoaded("Plumber")) or InCombatLockdown() then return end
+    UF.plumberFace = face
     local button = UF.plumberFood
     if not button then
         for _, child in ipairs({ home:GetChildren() }) do
             if type(child.GetFeedPetSpellName) == "function" and type(child.Attach) == "function" then button = child break end
         end
-        if not button then return end
+        if not button then
+            if not retrying and (UF.plumberPetEntered or (ns.SettingsReady and ns.SettingsReady())) and not UF.plumberPetRetry then
+                UF.plumberPetRetry = true
+                C_Timer.After(0, function()
+                    UF.plumberPetRetry = nil
+                    if UF.plumberFace and not UF.plumberFood then UF.PlumberPetFood(UF.plumberFace, true) end
+                end)
+            end
+            return
+        end
         UF.plumberFood = button
         -- (switched off and on again in Plumber: back to Blizzard's face, and then here)
         hooksecurefunc(button, "Attach", function() UF.PlumberPetFood(UF.plumberFace) end)
     end
-    UF.plumberFace = face
     if not button.enabled then return end
     button:SetParent(face)
     button:ClearAllPoints()
@@ -7275,6 +7325,8 @@ local function BuildSettings(unit)
         }
         table.insert(auraItems, 3, UF.HideBuffsSetting("OFF",
             function() local u = GetUnitDb(unit); return u and u.hideBuffs or "OFF" end, set("hideBuffs")))
+        table.insert(auraItems, 4, UF.HideDebuffsSetting("OFF",
+            function() local u = GetUnitDb(unit); return u and u.hideDebuffs or "OFF" end, set("hideDebuffs")))
         -- the player: Only My Buffs, after the sizes, and the party frames' Dispel Highlight
         if unit == "player" then
             auraItems[#auraItems + 1] = { name = L["Only My Buffs"], kind = LEM.SettingType.Checkbox, default = false,
@@ -7282,7 +7334,7 @@ local function BuildSettings(unit)
                 desc = L["Only the buffs you cast on yourself."] }
             auraItems[#auraItems + 1] = { name = L["Weapon Enchants"], search = L["Show Weapon Enchants"], kind = LEM.SettingType.Checkbox, default = true,
                 get = function() local u = GetUnitDb(unit); return not (u and u.showEnchants == false) end, set = set("showEnchants"),
-                desc = L["Poisons, sharpening stones, oils and shaman weapon spells, at the start of the buffs. They follow Hide Buffs too."] }
+                desc = L["Poisons, sharpening stones, oils and shaman weapon spells, at the start of the buffs. They follow Filter Buffs too."] }
             auraItems[#auraItems + 1] = { name = L["Dispel Highlight"], kind = LEM.SettingType.Dropdown, default = "off",
                 values = { { text = L["Off"], value = "off", isRadio = true }, { text = L["Dispellable by Me"], value = "mine", isRadio = true },
                            { text = L["Dispellable by the Group"], value = "all", isRadio = true } },
@@ -7405,7 +7457,7 @@ UF.Kit = {
     -- Background Opacity's bar background and its Edit Mode slider
     Border = function(name) return ns.UFRing and ns.UFRing.Border(name) or name end,
     NoBorderOptions = function() return ns.UFRing and ns.UFRing.PlateOn() or false end,
-    BAR_BG_OPACITY = UF.BAR_BG_OPACITY, SetBarBackground = UF.SetBarBackground, BgOpacitySetting = UF.BgOpacitySetting, PlatePowerSetting = UF.PlatePowerSetting, SmoothBarsSetting = UF.SmoothBarsSetting, BarEdgeGlowSetting = UF.BarEdgeGlowSetting, DamageTrailSetting = UF.DamageTrailSetting, DamageTrailOn = UF.DamageTrailOn, HideBuffsSetting = UF.HideBuffsSetting, ClassColorSetting = UF.ClassColorSetting, ValuesOnHover = UF.ValuesOnHover, ValuesOnHoverSetting = UF.ValuesOnHoverSetting,
+    BAR_BG_OPACITY = UF.BAR_BG_OPACITY, SetBarBackground = UF.SetBarBackground, BgOpacitySetting = UF.BgOpacitySetting, PlatePowerSetting = UF.PlatePowerSetting, SmoothBarsSetting = UF.SmoothBarsSetting, BarEdgeGlowSetting = UF.BarEdgeGlowSetting, DamageTrailSetting = UF.DamageTrailSetting, DamageTrailOn = UF.DamageTrailOn, HideBuffsSetting = UF.HideBuffsSetting, HideDebuffsSetting = UF.HideDebuffsSetting, ClassColorSetting = UF.ClassColorSetting, ValuesOnHover = UF.ValuesOnHover, ValuesOnHoverSetting = UF.ValuesOnHoverSetting,
     HealthColorSetting = UF.HealthColorSetting, HealthBarColor = UF.HealthBarColor, HealthColorLive = UF.HealthColorLive, HealthColorMode = UF.HealthColorMode, SampleHealthColor = UF.SampleHealthColor,
     INSET = INSET, BG_OPACITY = BG_OPACITY, BACKDROP_FILE = BACKDROP_FILE,
     SEPARATOR_TEXTURE = SEPARATOR_TEXTURE, SEPARATOR_HEIGHT = SEPARATOR_HEIGHT, TEXT_INSET = TEXT_INSET,
@@ -7489,7 +7541,9 @@ function UF:PLAYER_REGEN_ENABLED()
 end
 
 function UF:PLAYER_ENTERING_WORLD()
+    UF.plumberPetEntered = true
     for _, f in pairs(frames) do UpdateAll(f) end
+    if UF.plumberFace and not UF.plumberFood then UF.PlumberPetFood(UF.plumberFace) end
     if playerCastHolder then UpdateCastBar(playerCastHolder.Cast, IsCastEnabled(playerCastHolder.Cast)) end
 end
 
