@@ -534,6 +534,42 @@ do
     assert(micro:IsMouseEnabled() and backpack:IsMouseEnabled(), "back to Always: clickable again")
 end
 
+-- Extension points (Visibility.lua): GroupRule is one more reason to hold a group shown; GroupMembers and
+-- PointerOver let an extension look at a group's members. Nothing is set by default.
+do
+    -- (an extension loaded in this run is put aside meanwhile and back at the end)
+    local savedRule, savedRow = vis.GroupRule, vis.LinkRow
+    vis.GroupRule, vis.LinkRow = nil, nil
+    assert(type(vis.PointerOver) == "function" and type(vis.GroupMembers) == "function")
+    vis:SetFadeDelay("bar1", 0)
+    vis:SetShow("bar1", "mouseover")
+    vis:SetElementFade("bar1", "fadeIn", "instant")
+    vis:SetElementFade("bar1", "fadeOut", "instant")
+    vis:SetElementFade("bar1", "minAlpha", 20)
+    vis:SetGroup("bar2", 2)
+    vis:SetShow("bar2", "mouseover")
+    vis:SetElementFade("bar2", "minAlpha", 5)
+    local members = assert(vis.GroupMembers("group1"))
+    assert(#members >= 1 and vis.GroupMembers("group9") == nil)
+    assert(vis.PointerOver(members[1]) == false)
+    a.mouseOver = true
+    assert(vis.PointerOver(members[1]) == true, "the pointer on a member")
+    a.mouseOver = false
+
+    local hold = false
+    vis.GroupRule = function(groupName) return groupName == "group2" and hold end
+    assert(near(run(0.5), 0.05), "faded")
+    hold = true
+    assert(vis:ElementShown("bar2") == true, "asked before the next pass: the rule counts")
+    run(0.2)
+    assert(b:GetAlpha() == 1 and near(a:GetAlpha(), 0.2), "the rule holds only its own group")
+    hold = false
+    run(0.5)
+    assert(near(b:GetAlpha(), 0.05) and vis:ElementShown("bar2") == false, "and lets it go")
+    vis.GroupRule, vis.LinkRow = savedRule, savedRow
+    vis:SetGroup("bar2", 0)
+end
+
 -- Sharp Outline's texts go with a bar faded right out, and come back with it; other outlines are left alone
 do
     local function Text(flags)
