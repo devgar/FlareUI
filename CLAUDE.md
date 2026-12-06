@@ -23,9 +23,17 @@ said no more features will be accepted, so the fork keeps our own changes. Upstr
     git checkout pr/visibility-hooks && git rebase main     # run the tests, then push --force-with-lease
     git checkout plus && git merge main && git merge pr/visibility-hooks    # run the tests
 
-`git config rerere.enabled true` is on. In a conflict in `Locales/enUS.lua`: it is generated and upstream's
-committed copy lags the generator, so do not take the regenerated file. Keep upstream's and add only our own
-`L[...]` lines (Linked Group and its description).
+`git config rerere.enabled true` is on.
+
+**Keep out of upstream's files where we can**, so a sync only conflicts where upstream changes the same code:
+- Our tests live in files of their own (`tools/tests/visibility-hooks.lua` on `pr/visibility-hooks`;
+  `visibility-link.lua` and `unitframes-player-mirror.lua` on `plus`), each starting with a copy of the setup of
+  the upstream test it came from. Never add blocks to upstream's test files. If upstream changes a fixture and
+  one of ours breaks, fix our copy of the setup.
+- `Locales/enUS.lua` stays upstream's, byte for byte: never add our phrases. It only feeds upstream's
+  CurseForge upload and isn't packaged; `L["..."]` falls back to the English key, so our phrases still show.
+- After a sync, `tools/tests/visibility-fades.lua`, `tools/tests/unitframes-live.lua` and `Locales/enUS.lua`
+  must be identical to `main` on both branches (`git diff --stat main -- <file>` prints nothing).
 
 ## Tests
 
