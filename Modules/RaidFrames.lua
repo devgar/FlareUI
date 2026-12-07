@@ -157,7 +157,7 @@ local tiles = {}            -- every live tile
 local previewTiles, tankPreview = {}, {}
 local pendingLayout = false
 local readyHold             -- C_Timer handle while a finished check's results stay up
--- Edit Mode's Raid Size (not saved): "all" (the default, 12-01) or a size. All Sizes shows the 25-player sample
+-- Edit Mode's Raid Size (not saved): "all" (the default) or a size. All Sizes shows the 25-player sample
 -- (SAMPLE_RAIDS has no "all": 5 groups) and reads the shared values (no size keeps an "all" copy)
 local sampleRaid = "all"
 local rosterPending = false   -- a roster pass is scheduled
@@ -174,8 +174,8 @@ end
 -- main tank frames (their own Edit Mode box), the icons (a table of switches), the size store and flags.
 RF.SHARED = { enabled = true, layouts = true, tankLayouts = true, sizes = true, mainTanks = true, icons = true,
               barSpacing = true, hidePlayerInRaid = true,
-              -- (11-30, shuhala, JANGIREY) Health / Power Text: one for every size. BarText.lua reads its table
-              -- raw, which through this view found nothing: every pick was saved and never read back (7.1.3)
+              -- Health / Power Text: one for every size. BarText.lua reads its table raw, which
+              -- through this view would find nothing
               barText = true, healthText = true, powerText = true }
 local sizeView = setmetatable({}, {
     __index = function(_, key)
@@ -190,8 +190,7 @@ local sizeView = setmetatable({}, {
         local db = RawDb()
         if not db then return end
         if RF.SHARED[key] or not RF.EditingSize() then db[key] = value return end
-        -- the Raid Size picked in Edit Mode, also when a fight ended its previews (12-01 audit GF-4: the live raid's
-        -- size got the change, not All Sizes)
+        -- the Raid Size picked in Edit Mode, also when a fight ended its previews (not the live raid's size)
         local tier = sampleRaid
         if tier == "all" then RF.SetAllSizes(db, key, value) return end
         db.sizes = db.sizes or {}
@@ -204,17 +203,15 @@ local function GetDb()
     return RawDb() and sizeView or nil
 end
 RF.SettingsView = sizeView   -- (tests)
--- (scrpt 12-01) All Sizes: the shared value, and no raid size keeps its own copy of it any more. Before, every
--- Edit Mode change went to the picked size only, which started on Up to 25 Players: in a 40-player raid,
--- Buffs and Debuffs set Off still showed.
+-- All Sizes: the shared value, and no raid size keeps its own copy of it
 function RF.SetAllSizes(db, key, value)
     db[key] = value
     for _, own in pairs(type(db.sizes) == "table" and db.sizes or {}) do
         if type(own) == "table" then own[key] = nil end
     end
 end
--- (11-30) Health / Power Text picked while a Raid Size was being edited went into that size (7.1.3 to
--- 7.1.9), where nothing reads it: back into the raid table once, the size picked last winning a clash
+-- Older saves can hold Health / Power Text under a Raid Size, where nothing reads it: back into the
+-- raid table once, the size picked last winning a clash
 function RF.MergeSizeText(db)
     db = db or RawDb()
     if not (db and type(db.sizes) == "table") then return end
@@ -290,7 +287,7 @@ local function View(sizeFn, own)
         if own and own[key] and db.mainTanks and db.mainTanks[key] ~= nil then return db.mainTanks[key] end
         return db[key]
     end, __newindex = function(_, key, value)
-        -- (writes land in the saved settings, as BossFrames' view: a raw write on the view kept the old
+        -- (writes land in the saved settings, as BossFrames' view: a raw write on the view would keep the old
         -- profile's table after a profile change, e.g. PF's `st.icons = st.icons or {}`)
         local db = GetDb()
         if db then db[key] = value end
@@ -456,7 +453,7 @@ function TT.PlaceSample(f, w, hh)
     s.Health:SetStatusBarTexture(K.GetBarTexture(db and db.texture))
     K.ApplyFont(s.Name, K.Font("raid", "names"), -2)
     -- the text after the font: a font string with no font yet errors on SetText ("Font not set"), and the
-    -- error stopped the raid preview's layout halfway, so Width and Height moved only the gaps (chiefdan)
+    -- error would stop the raid preview's layout halfway (Width and Height would move only the gaps)
     s.Name:SetText(L["Target"])
     s:ClearAllPoints()
     if place == "RIGHT" then
@@ -594,7 +591,7 @@ local function EnsureHeaders()
                 local h = NewHeader("FlareUI_RaidGroup" .. k, holder, raidCtx, GROUP_SIZE)
                 h:SetAttribute("groupFilter", tostring(k))
                 -- one column of five, as the group is: without a limit Precreate in a raid (a reload there)
-                -- made five tiles and one more per member
+                -- makes five tiles and one more per member
                 h:SetAttribute("unitsPerColumn", GROUP_SIZE)
                 h:SetAttribute("maxColumns", 1)
                 headers[k] = h
@@ -965,7 +962,7 @@ local function Refresh()
     -- live tiles are hidden in Edit Mode: laid out on exit, not on every change
     if not editing then
         for _, f in ipairs(tiles) do
-            -- (perf 11-30) the other Group Order's header is hidden and stops updating its tiles: they let go
+            -- the other Group Order's header is hidden and stops updating its tiles: they let go
             -- of their unit (17 unit events, 10 aura containers each) and aren't laid out; shown again,
             -- they take the unit their header kept
             local header = f:GetParent()
@@ -1093,13 +1090,13 @@ local function BuildSettings()
     local sizeGet, sizeSet = get, set
     local Section, settings = K.EditSections()
     Section("Raid", {
-        -- (Malkkav 12-01) a warning above Raid Size: changes made on one size stayed there, and players took it
-        -- for settings that didn't save (an Expander with no rows: a note line, kept first in its section)
+        -- a warning above Raid Size: changes made on one size stay there, which players can take for
+        -- settings that don't save (an Expander with no rows: a note line, kept first in its section)
         { name = "|cffff9933" .. L["Each raid size keeps its own settings."] .. "|r",
           kind = LEM.SettingType.Expander, static = true, hideArrow = true,
           get = function() return true end, set = function() end },
         -- (it also picks which raid size the Size section sets; searchable as Sample Raid). All Sizes first and
-        -- the default (12-01): a change there reaches every size
+        -- the default: a change there reaches every size
         { name = L["Raid Size"], search = L["Sample Raid"], kind = LEM.SettingType.Dropdown, default = "all",
           values = { { text = L["All Sizes"], value = "all", isRadio = true },
                      { text = L["Up to 10 Players"], value = "small", isRadio = true }, { text = L["Up to 25 Players"], value = "medium", isRadio = true },
@@ -1219,7 +1216,7 @@ local function BuildSettings()
         K.DamageTrailSetting(get("damageTrail"), set("damageTrail")),
         -- Threat Glow: in Look, right after Class Colours (Core.lua order); main tanks follow it
         { name = L["Threat Glow"], kind = LEM.SettingType.Checkbox, default = true,
-          desc = L["The border pulses in the threat colour while this member has aggro."],
+          desc = L["The border lights up in the threat colour while this member has aggro, and the health bar flashes: tanks about to lose aggro, others about to pull it."],
           get = function() return get("threatGlow", true)() ~= false end, set = set("threatGlow") },
     })
     Section("Behaviour", behaviourItems)
@@ -1328,6 +1325,7 @@ end
 function RF:OnGlobalEvent(event, ...)
     if event == "PLAYER_REGEN_ENABLED" then
         if pendingLayout then Refresh() end
+        if RF.stackPending then RF.StackGroupFrames() end
         return
     end
     if IsEditing() then return end
@@ -1335,7 +1333,6 @@ function RF:OnGlobalEvent(event, ...)
         -- a new raid size: its own settings (Refresh waits out a fight)
         local tier = RF.SizeTier()
         if RF.lastTier ~= tier then
-
             RF.lastTier = tier
             local db = GetDb()
             -- (the first size seen too: at login the group may not be known yet when the frames are laid out)
@@ -1383,6 +1380,7 @@ function RF:OnGlobalEvent(event, ...)
         update = Tile.UpdateLeader
     elseif event == "PLAYER_ROLES_ASSIGNED" then
         ForTiles(Tile.UpdateRole)
+        ForTiles(Tile.UpdateThreat)   -- (who flashes for what follows the role)
         update = Tile.UpdatePower
     end
     if update then ForTiles(update) end
@@ -1433,7 +1431,9 @@ local function SetLayer(strata, frame, ...)
     return SetLayer(strata, ...)
 end
 local function StackGroupFrames()
-    if InCombatLockdown() then return end
+    -- (in a fight, such as leaving Edit Mode in one: once it ends)
+    if InCombatLockdown() then RF.stackPending = true return end
+    RF.stackPending = nil
     local editing = IsEditing()
     for name, strata in pairs(GROUP_LAYERS) do
         local frame = _G[name]
@@ -1444,6 +1444,7 @@ local function StackGroupFrames()
         end
     end
 end
+RF.StackGroupFrames = StackGroupFrames   -- (for the fight's end, handled above)
 
 -- hide Blizzard's raid frames (the raid manager stays)
 local function HideBlizzardRaid()
@@ -1472,7 +1473,7 @@ function RF:Init()
         return
     end
     self.initialized = true
-    RF.MergeSizeText()   -- (Health / Power Text kept under a Raid Size by 7.1.3 to 7.1.9: back once)
+    RF.MergeSizeText()   -- (Health / Power Text kept under a Raid Size by older saves: back once)
     -- its Fading (Visibility.lua): the holder exists now
     if ns.Visibility and ns.Visibility.Refresh then C_Timer.After(0, function() ns.Visibility:Refresh() end) end
 

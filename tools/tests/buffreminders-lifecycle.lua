@@ -128,7 +128,15 @@ auras.party1 = {}
 ui:load("Modules/BuffReminders.lua", ns)
 local br = ns.BuffReminders
 assert(br:ShouldLoad())
+-- loaded mid-fight (a /reload in combat): In Combat starts at once, and ends with the fight
+ui.combat = true
 br:Init()
+assert(br.inCombat == true, "a reload in a fight starts In Combat")
+ui.combat = false
+ui:emit("PLAYER_REGEN_ENABLED")
+assert(br.inCombat == false)
+ui:flushTimers()
+br.Update()
 local holder = br:GetFrame()
 assert(holder.driver[2] == "[combat] hide; show")
 local function iconFor(key)
@@ -252,6 +260,43 @@ holder.moved(holder, "Other", "TOP", 15.6, -30.5)
 edit.callbacks.layout("Other")
 local point, _, _, x, y = holder:GetPoint()
 assert(point == "TOP" and x == 16 and y == -30)
+-- (DamngedEllimist 12-06) placed by its centre: one more reminder ticked (Low Durability) grows the frame,
+-- but the edge the icons start from stays where it was, now and after a reload
+do
+    local count = br.EnabledCount
+    br.EnabledCount = function() return 3 end
+    br.Update()
+    holder.moved(holder, "Other", "CENTER", 0, 0)
+    edit.callbacks.layout("Other")
+    local function edges()
+        local p, _, _, _, cy = holder:GetPoint()
+        assert(p == "CENTER")
+        return cy - holder:GetHeight() / 2, cy + holder:GetHeight() / 2
+    end
+    local bottom = edges()                              -- Up grows from the bottom edge
+    br.EnabledCount = function() return 5 end
+    br.Update()
+    local bottom2, top2 = edges()
+    assert(math.abs(bottom2 - bottom) < 0.01, "Up: the bottom edge stays")
+    edit.callbacks.layout("Other")                      -- a reload: the saved spot with its saved size
+    br.Update()
+    assert(math.abs(edges() - bottom) < 0.01, "after a reload too")
+    edit.callbacks.layout("Other")                      -- the spot applied again (a fight's end), no update yet
+    local bottom3, top4 = edges()
+    assert(math.abs(bottom3 - bottom) < 0.01 and math.abs(top4 - top2) < 0.01, "re-applied: no jump before the update")
+    settings.Growth.set("Other", "FORWARD")             -- Down grows from the top edge
+    br.Update()
+    _, top2 = edges()
+    br.EnabledCount = function() return 2 end
+    br.Update()
+    local _, top3 = edges()
+    assert(math.abs(top3 - top2) < 0.01, "Down: the top edge stays")
+    br.EnabledCount = count
+    settings.Growth.set("Other", "BACK")
+    holder.moved(holder, "Other", "TOP", 15.6, -30.5)
+    edit.callbacks.layout("Other")
+    br.Update()
+end
 local sample = br.CreateSample(env.UIParent)
 br.DrawSample(sample)
 assert(#sample.icons == 3 and sample.icons[1].count:GetText() == "2/5" and sample.icons[1]:GetAttribute("type") == nil)
@@ -512,6 +557,28 @@ env.C_Item.GetWeaponEnchantInfo = function()
 end
 br.Update()
 assert(iconFor("poison") and iconFor("poisonOff"), "both worn off: both remind")
+-- (#288 strigefleur) a poison worn off beside a sharpening stone with time left: the poison still reminds
+env.C_Item.GetWeaponEnchantInfo = function()
+    return { { hasEnchant = true, enchantType = 3, enchantID = 625, timeLeft = 0, charges = 0 },
+             { hasEnchant = true, enchantType = 2, enchantID = 14, timeLeft = 1200000 } }
+end
+br.Update()
+assert(iconFor("poison") and iconFor("poisonOff"), "a stone doesn't hide the poison on the same hand")
+-- a stone alone stands in for the poison (Last Used), unless the Weapon Oil / Stone reminder is on
+env.C_Item.GetWeaponEnchantInfo = function()
+    return { { hasEnchant = true, enchantType = 2, enchantID = 14, timeLeft = 1200000 } }
+end
+br.Update()
+assert(not iconFor("poison"), "a stone alone counts for the poison reminder")
+do
+    local wasOil = db.weaponOil
+    db.weaponOil = true
+    br.Resolve()
+    br.Update()
+    assert(iconFor("poison"), "Weapon Oil / Stone on: the stone has its own reminder, the poison reminds")
+    db.weaponOil = wasOil
+    br.Resolve()
+end
 env.C_Item.GetWeaponEnchantInfo = function() return {} end
 gear[17] = nil
 -- (#254 Duenke) Weapon Oil / Stone reminds only while an oil or stone is in your bags
@@ -563,6 +630,36 @@ do
     env.UnitClass = was
     br.Update()
 end
+-- (#287) Automatic by role and form: a druid in cat form gets Might, in caster form Wisdom, and either covers
+-- them; a tank gets Kings when you know it
+do
+    local wasClass, wasPower, wasRole = env.UnitClass, env.UnitPowerType, env.UnitGroupRolesAssigned
+    local power = "ENERGY"
+    env.UnitClass = function(unit) if unit == "party1" then return "Druid", "DRUID" end return wasClass(unit) end
+    env.UnitPowerType = function(unit) if unit == "party1" then return 3, power end return 0, "MANA" end
+    env.UnitGroupRolesAssigned = function(unit) return unit == "party1" and "DAMAGER" or role end
+    auras.player["Blessing of Wisdom"] = { expirationTime = 1000 }
+    br.Update()
+    assert(blessing:GetAttribute("spell") == "Blessing of Might" and blessing:GetAttribute("unit") == "party1", "cat form: Might")
+    auras.party1["Blessing of Might"] = { expirationTime = 1000 }
+    power = "MANA"
+    br.Update()
+    assert(not iconFor("blessing"), "caster form with Might already on: covered, no reminder")
+    auras.party1["Blessing of Might"] = nil
+    br.Update()
+    assert(iconFor("blessing"):GetAttribute("spell") == "Blessing of Wisdom", "caster form, nothing on: Wisdom")
+    env.UnitClass = wasClass
+    env.UnitGroupRolesAssigned = function(unit) return unit == "party1" and "TANK" or role end
+    known[20217], names[20217] = true, "Blessing of Kings"
+    br.Resolve()
+    br.Update()
+    assert(iconFor("blessing"):GetAttribute("spell") == "Blessing of Kings", "a tank gets Kings")
+    known[20217] = nil
+    env.UnitClass, env.UnitPowerType, env.UnitGroupRolesAssigned = wasClass, wasPower, wasRole
+    auras.player["Blessing of Wisdom"] = nil
+    br.Resolve()
+    br.Update()
+end
 db.blessingClass = { WARRIOR = "wisdom" }
 br.Update()
 assert(blessing:GetAttribute("spell") == "Blessing of Wisdom")
@@ -577,6 +674,18 @@ do
     db.greaterBlessings = true
     br.Update()
     assert(blessing:GetAttribute("spell") == "Greater Blessing of Might" and blessing:GetAttribute("unit") == "party1")
+    -- one answer per class per check: the second member of a class doesn't walk the group again
+    do
+        local b, walks = { greater = { 25782 } }, 0
+        local was = env.UnitClass
+        env.UnitClass = function(unit) walks = walks + 1; return was(unit) end
+        local byClass = { WARRIOR = true }
+        assert(br.GreaterRank({}, b, "party1", { "player", "party1", "party2" }, byClass) == 25782 and walks == 1,
+            "a class already answered: only the member's own class is read")
+        byClass.WARRIOR = false
+        assert(br.GreaterRank({}, b, "party1", { "player", "party1" }, byClass) == nil)
+        env.UnitClass = was
+    end
     -- one of the class is picked for another blessing: the normal one for this member
     db.blessingPlayer = { ["Unit-player"] = { key = "wisdom" } }
     local was = env.UnitClass
@@ -664,6 +773,150 @@ br.Update()
 assert(iconFor("imbue") and iconFor("imbueOff") and br.shownCount == 2, "weapon reminders with secret auras")
 secret = false
 br.Update()
+-- (schanzation 12-07) In Combat (none by default): weapon buffs and pets still show in a fight, as plain
+-- pictures over the row's spot; auras can't be read there, so nothing else does
+do
+    local function combatIcons()
+        local row, n = br.combatRow, 0
+        if not (row and row:IsShown()) then return 0 end
+        for _, b in ipairs(row.icons) do if b:IsShown() then n = n + 1 end end
+        return n
+    end
+    local function fight() ui.combat = true; ui:emit("PLAYER_REGEN_DISABLED") end
+    local function peace() ui.combat = false; ui:emit("PLAYER_REGEN_ENABLED"); ui:flushTimers() end
+    fight()
+    assert(combatIcons() == 0 and not br.combatTicker, "None: nothing in a fight")
+    peace()
+    db.inCombat = "weapon"
+    fight()
+    assert(combatIcons() == 2 and br.combatTicker, "both bare hands show in the fight")
+    local b = br.combatRow.icons[1]
+    assert(not b:IsMouseEnabled() and b:GetAttribute("type") == nil, "a picture only: no clicks")
+    local point, rel, relPoint = br.combatRow:GetPoint(1)
+    assert(point == "BOTTOMLEFT" and rel == holder and relPoint == "BOTTOMLEFT", "Up in a column: starts at the row's bottom edge")
+    env.C_Item.GetWeaponEnchantInfo = function(slot)
+        if slot == 0 then return { { hasEnchant = true, enchantType = 3, enchantID = 5, timeLeft = 60000 } } end
+        return {}
+    end
+    ui:emit("WEAPON_ENCHANT_CHANGED")
+    assert(combatIcons() == 1, "a weapon buff put on mid-fight goes at once; running out waits for the fight's end")
+    env.C_Item.GetWeaponEnchantInfo = function() return {} end
+    db.weaponScope = "mouseover"
+    br.CombatUpdate()
+    assert(combatIcons() == 0, "Mouseover kinds can't show: the icons can't be pointed at")
+    db.weaponScope = "always"
+    peace()
+    assert(combatIcons() == 0 and not br.combatTicker, "the fight's end hands back to the clickable row")
+    db.inCombat = "pet"
+    fight()
+    assert(combatIcons() == 0, "Pets alone: weapon buffs wait")
+    peace()
+    -- a hunter's pet gone mid-fight
+    local wasClass, wasKnown = class, known
+    class, known, pet = "HUNTER", { [883] = true }, false
+    br.Resolve()
+    br.petSettleAt = nil
+    fight()
+    assert(combatIcons() == 1 and br.combatRow.icons[1].icon:GetTexture() == env.C_Spell.GetSpellTexture(883), "Call Pet shows")
+    pet = true
+    ui:emit("UNIT_PET", "player")
+    br.petSettleAt = nil
+    br.CombatUpdate()
+    assert(combatIcons() == 0, "the pet back: gone")
+    peace()
+    class, known = wasClass, wasKnown
+    br.Resolve()
+    db.inCombat = nil
+end
+
+-- (schanzation 12-07) In Combat > Your Buffs: Inner Fire read as usual where auras can be read; where they are
+-- secret, through Blizzard's aura containers, with every rank seen on you
+do
+    dofile("tools/tests/fixtures/aura-containers.lua")(env)
+    local loaded = {}
+    env.C_AddOns.IsAddOnLoaded = function(name) return loaded[name] == true end
+    env.C_AddOns.LoadAddOn = function(name) loaded[name] = true end
+    br.native.ready = nil   -- (asked before this fixture had the doubles)
+    local function fight() ui.combat = true; ui:emit("PLAYER_REGEN_DISABLED") end
+    local function peace() ui.combat = false; ui:emit("PLAYER_REGEN_ENABLED"); ui:flushTimers() end
+    local function combatIcons()
+        local row, n = br.combatRow, 0
+        if not (row and row:IsShown()) then return 0 end
+        for _, b in ipairs(row.icons) do if b:IsShown() then n = n + 1 end end
+        return n
+    end
+    -- which reminders count as Your Buffs
+    local inner = { def = { key = "innerFire", cast = { 588 } }, classBuff = true, names = {} }
+    assert(br.SelfBuff(inner), "Inner Fire is your own buff")
+    assert(not br.SelfBuff({ def = { key = "fortitude", cast = { 1243 }, group = true }, classBuff = true }), "never a group buff")
+    assert(br.SelfBuff({ def = { key = "shout", cast = { 6673 }, group = true, party = true }, classBuff = true }), "Battle Shout on you")
+    assert(not br.SelfBuff({ def = { key = "stance", stance = true, cast = { 2457 } }, classBuff = true }), "never a stance")
+    assert(not br.SelfBuff({ def = { key = "flask", buffs = { 17626 } } }), "never a consumable")
+    local wasClass, wasKnown = class, known
+    class, known = "PRIEST", { [10952] = true }
+    br.Resolve()
+    -- a rank the list misses, seen on you out of a fight
+    auras.player["Inner Fire"] = { expirationTime = 1000, spellId = 999588 }
+    db.inCombat = "self"
+    br.Update()
+    assert(loaded.Blizzard_AuraContainer, "Blizzard's containers loaded out of a fight")
+    local st = assert(br.native.states["aura:innerFire"], "Inner Fire's pieces made out of a fight")
+    assert(not st.on and not st.gate:IsShown(), "made off")
+    -- auras readable in the fight: read as usual
+    fight()
+    assert(combatIcons() == 0 and not (br.native.root and br.native.root:IsShown()), "Inner Fire on: nothing")
+    local kept = auras.player["Inner Fire"]
+    auras.player["Inner Fire"] = nil
+    br.CombatUpdate()
+    assert(combatIcons() == 1 and br.combatRow.icons[1].icon:GetTexture() == env.C_Spell.GetSpellTexture(10952), "gone: shows")
+    peace()
+    -- auras secret in the fight: the containers judge it
+    secret = true
+    fight()
+    assert(combatIcons() == 0, "no plain row where auras are secret")
+    assert(st.on and br.native.root:IsShown() and st.host:IsShown() and st.clip:IsShown(), "the clipped icon is on")
+    local ids = st.gate.groups.fui.candidates.includeSpellIDs
+    assert(ids[10952] and ids[588] and ids[999588], "every rank in the list, and the one seen on you")
+    assert(st.measure.groups.fui.candidates.includeSpellIDs[999588] and st.advance.unit[1] == "player", "the row's containers too")
+    assert(st.gate.groups.fui.maxFrameCount == 1 and st.gate.groups.fui.filter == "HELPFUL", "one of your buffs at most")
+    local size = db.size or 36
+    local step = size + (db.spacing or 6)
+    assert(st.measure.groups.fui.layout.elementWidth == step and st.measure.lineSize[1] == step + 1, "a step per buff")
+    assert(st.gate.groups.fui.layout.elementWidth == 3 * size + 1, "the gate: one wider than its clip")
+    local point, rel, relPoint, x, y = st.clip:GetPoint(1)
+    assert(point == "TOPLEFT" and rel == st.gate and relPoint == "TOPRIGHT" and x == -1, "the clip hangs on the gate's edge")
+    point, rel, relPoint, x, y = st.gate:GetPoint(1)
+    assert(point == "TOPLEFT" and rel == st.host and x == -size and y == size, "the gate starts one icon before it")
+    assert(st.visual:GetParent() == st.content and st.content:GetParent() == st.clip, "the icon inside the clip")
+    assert(st.visual.fuiLayoutTemplate == br.NATIVE_TEMPLATE and not st.visual:IsMouseEnabled(), "a picture on layout-safe frames")
+    -- the chain: the first icon on the spot, the next where the advance leaves off (Up in a column, as left above)
+    point, rel = st.host:GetPoint(1)
+    assert(point == "CENTER" and rel == br.native.root, "the only icon sits on the row's spot")
+    point, rel, relPoint, x, y = br.native.root:GetPoint(1)
+    assert(rel == holder and relPoint == "BOTTOMLEFT" and x == size / 2 and y == size / 2, "the spot: the first icon's middle")
+    point, rel, relPoint, x, y = st.advance:GetPoint(1)
+    assert(point == "TOP" and rel == st.host and y == step, "a column's advance runs up")
+    -- the end of the fight hands back to the clickable row
+    secret = false
+    peace()
+    assert(not st.on and not br.native.root:IsShown() and not st.gate:IsShown(), "all off after the fight")
+    -- out of a fight where auras are secret (a dungeon): your buffs still remind, after the clickable icons,
+    -- with In Combat on None too
+    db.inCombat = nil
+    secret = true
+    br.Update()
+    assert(st.on and br.native.root:IsShown(), "Inner Fire through the containers out of a fight")
+    point, rel, relPoint, x, y = br.native.root:GetPoint(1)
+    assert(rel == holder and relPoint == "BOTTOMLEFT" and y == size / 2 + br.shownCount * step, "after the clickable icons")
+    secret = false
+    br.Update()
+    assert(not st.on and not br.native.root:IsShown(), "auras readable again: the clickable row alone")
+    auras.player["Inner Fire"] = kept
+    db.inCombat = nil
+    class, known = wasClass, wasKnown
+    br.Resolve()
+    br.Update()
+end
 
 local fades = {}
 env.UIFrameFadeIn = function(frame, duration, from, to) fades[#fades + 1] = { frame, duration, from, to } end

@@ -1325,10 +1325,10 @@ local function EQoLHidesSun()
 end
 
 local placingSun = false
-local function PlaceSun()
-    local sun = Cluster.DielFrame
-    if not sun or placingSun or (squareStyle and not MM.Frame) then return end
-    placingSun = true
+-- The guard flags below (placingSun, sizingCluster, lifting, placing) stop a pass from starting itself
+-- again through hooks. Each pass runs under pcall so an error in it (another addon's hook on a frame
+-- it touches) still clears the flag: a stuck flag would stop the pass until /reload.
+function MM.PlaceSunNow(sun)
     local scale, point, relative, relativePoint, x, y = SunSpot()
     -- Blizzard's parent: a borrowed one carries someone else's scale and visibility
     if sun:GetParent() ~= Cluster.MinimapContainer then sun:SetParent(Cluster.MinimapContainer) end
@@ -1337,7 +1337,14 @@ local function PlaceSun()
     sun:ClearAllPoints()
     sun:SetPoint(point, relative, relativePoint, x, y)
     if squareStyle then Raise(sun, 1) end
+end
+local function PlaceSun()
+    local sun = Cluster.DielFrame
+    if not sun or placingSun or (squareStyle and not MM.Frame) then return end
+    placingSun = true
+    local ok, err = pcall(MM.PlaceSunNow, sun)
     placingSun = false
+    if not ok then geterrorhandler()(err) end
 end
 
 local function SunMoved(sun)
@@ -1355,7 +1362,7 @@ end
 -- EnhanceQoL's "Minimap moon" places the badge on Minimap (top right by default, over the calendar)
 -- and hooks its SetPoint / SetAllPoints to put it back there, so the two hooks would fight and
 -- theirs would win. Every one of its paths (hooks, events, settings) calls
--- EnhanceQoL.functions.ApplySquareMinimapDial by name: that function now only shows or hides it.
+-- EnhanceQoL.functions.ApplySquareMinimapDial by name: replaced, it only shows or hides it.
 local function SilenceEQoLMoon()
     local eqol = _G.EnhanceQoL
     local fns = type(eqol) == "table" and eqol.functions
@@ -1431,9 +1438,9 @@ MM.Moves = {
     SUN_SQUARE_ANGLE = 225,
     handles = {},                                   -- key -> handle
 }
--- (no "Shift+drag to move" line in the icons' own tooltips: it opened a second box over the LFG eye's
--- own tooltip and cluttered the rest; removed. The handle's tip still shows
--- with Shift or Ctrl held, or in Edit Mode.)
+-- (no "Shift+drag to move" line in the icons' own tooltips: it would open a second box over the LFG
+-- eye's own tooltip and clutter the rest. The handle's tip shows with Shift or Ctrl held, or in Edit
+-- Mode.)
 do
     local Moves = MM.Moves
     local DragStop
@@ -1718,9 +1725,12 @@ local sizingCluster = false
 local function SizeCluster()
     if sizingCluster then return end
     sizingCluster = true
-    local size = MM.MapSide() + 2 * FRAME_PAD
-    Cluster:SetSize(size, size)
+    local ok, err = pcall(function()
+        local size = MM.MapSide() + 2 * FRAME_PAD
+        Cluster:SetSize(size, size)
+    end)
     sizingCluster = false
+    if not ok then geterrorhandler()(err) end
 end
 
 -- Edit Mode's Size setting as a scale; 1 until Edit Mode has it
@@ -2179,7 +2189,7 @@ local function AddEditModeSettings()
           desc = L["How big the minimap is, in 5% steps."],
           -- (the round map: Blizzard's own Size row)
           hidden = function() return not squareStyle end },
-        -- (Malibu Ken 12-01) the map itself bigger or smaller; the border and text keep their size
+        -- the map itself bigger or smaller; the border and text keep their size
         { name = L["Map Size"], kind = LEM.SettingType.Slider, default = 100,
           minValue = MM.SIDE_MIN, maxValue = MM.SIDE_MAX, valueStep = MM.SCALE_STEP,
           formatter = function(value) return value end,
@@ -2353,9 +2363,9 @@ end
 local STRATA_RANK = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6,
     FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
 local liftHooked = setmetatable({}, { __mode = "k" })
--- (Br41n 11-30) An addon's button whose icon sits on a child frame of its own strata or level: lifting the
--- button (above the border, into the drawer) left that child underneath, so only the button's dark
--- backdrop showed. Its children move up by as much as the button just did (from oldStrata / oldLevel),
+-- An addon's button whose icon sits on a child frame of its own strata or level: lifting the button
+-- (above the border, into the drawer) would leave that child underneath, so only the button's dark
+-- backdrop would show. Its children move up by as much as the button just did (from oldStrata / oldLevel),
 -- so they keep their order around it: a backdrop meant to sit under the icon stays under it. Two
 -- levels deep; protected ones are left alone in a fight. Nothing moved: nothing to do.
 function MM.RaiseChildren(button, oldStrata, oldLevel, depth)
@@ -2414,7 +2424,7 @@ function MM.IsMapPin(frame, sets)
     return false
 end
 local function LiftButton(child, strata, want, sets)
-    -- (Questie's pins by name: hooking each one cost a full lift pass whenever pins showed and hid)
+    -- (Questie's pins by name: hooking each one costs a full lift pass whenever pins show and hide)
     if MM.IsMapPin(child, sets) or MM.IsPinByName(child) then return end
     if not (child and child.IsObjectType and child:IsObjectType("Button")) or (child.IsForbidden and child:IsForbidden())
             or (InCombatLockdown() and child:IsProtected()) then
@@ -2460,9 +2470,8 @@ function MM.OnMap(button)
     local parent = button and button:GetParent()
     return parent ~= nil and (parent == MinimapFrame or parent == MM.ButtonHolder)
 end
--- (Passage) HidingBar collects only the direct children of Minimap and MinimapBackdrop (plus LibDBIcon's
--- new buttons): a button already moved to MM.ButtonHolder is never found, so half the buttons stayed on the
--- map. While it collects, the buttons stay where their addon put them. FlareUI loads first, so before
+-- HidingBar collects only the direct children of Minimap and MinimapBackdrop (plus LibDBIcon's new
+-- buttons): a button already moved to MM.ButtonHolder is never found, so it would stay on the map. While it collects, the buttons stay where their addon put them. FlareUI loads first, so before
 -- HidingBar has loaded, its enable state answers.
 function MM.HidingBarCollects()
     local bar = _G.HidingBarAddon
@@ -2480,6 +2489,11 @@ function MM.LiftMapButtons()
     local art = MM.Frame
     if not art or lifting or MM.MapAway() then return end
     lifting = true
+    local ok, err = pcall(MM.LiftMapButtonsNow, art)
+    lifting = false
+    if not ok then geterrorhandler()(err) end
+end
+function MM.LiftMapButtonsNow(art)
     local want = MinimapFrame:GetFrameLevel() + 2
     if art:GetFrameLevel() ~= want then art:SetFrameLevel(want) end
     local strata = art:GetFrameStrata()
@@ -2523,7 +2537,6 @@ function MM.LiftMapButtons()
         end
         for _, button in ipairs({ holder:GetChildren() }) do LiftButton(button, above, want, sets) end
     end
-    lifting = false
 end
 
 -- /fui mapdebug: the border's layer, then every button on the map, its backdrop and the cluster, with
@@ -2649,9 +2662,12 @@ local function PlaceButton(button)
     local _, _, _, cx, cy = button:GetPoint(1)
     if cx and cy and math.abs(cx - x) < 0.5 and math.abs(cy - y) < 0.5 then return end
     placing = true
-    button:ClearAllPoints()
-    button:SetPoint("CENTER", MinimapFrame, "CENTER", x, y)
+    local ok, err = pcall(function()
+        button:ClearAllPoints()
+        button:SetPoint("CENTER", MinimapFrame, "CENTER", x, y)
+    end)
     placing = false
+    if not ok then geterrorhandler()(err) end
 end
 
 -- a drop saves the spot (the angle of where it was let go)

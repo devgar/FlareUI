@@ -148,11 +148,13 @@ do
     function Frame:SetClampedToScreen(on) clamp[self:GetName() or self] = on end
     env.CreateFrame("Frame", "ProfessionsFrame", env.UIParent)
     env.CreateFrame("Frame", "FriendsFrame", env.UIParent)
+    env.CreateFrame("Frame", "MailFrame", env.UIParent)   -- (12-06) TSM 4.15.12 parks the mail window too
+    env.UIPanelWindows.MailFrame = {}
     env.UIPanelWindows.ProfessionsFrame, env.UIPanelWindows.FriendsFrame = {}, {}
     env.C_AddOns.IsAddOnLoaded = function(name) return name == "TradeSkillMaster" or loaded(name) end
     ui:emit("ADDON_LOADED", "Blizzard_Professions")
     ui:flushTimers()
-    assert(clamp.ProfessionsFrame == false and clamp.FriendsFrame == true)
+    assert(clamp.ProfessionsFrame == false and clamp.MailFrame == false and clamp.FriendsFrame == true)
     env.C_AddOns.IsAddOnLoaded, Frame.SetClampedToScreen = loaded, set
 end
 local title = book.TitleContainer
@@ -285,8 +287,24 @@ bagTitle:RunScript("OnMouseDown", "LeftButton")
 bagTitle:RunScript("OnDragStart", "LeftButton")
 assert(bagWindow.moving)
 ui.leftDown = false
+bagWindow.left, bagWindow.top, bagWindow.bottom = 900.4, 600, 199.6
 bagTitle:RunScript("OnMouseUp", "LeftButton")
 assert(not bagWindow.moving)
+-- (Akumies 12-07) a bag window is held by its bottom left, so a taller bag grows up
+local bagStore = db.frames.ContainerFrame1
+assert(bagStore.point == "BOTTOMLEFT" and bagStore.x == 900 and bagStore.y == 200)
+bagStore.point, bagStore.y = "TOPLEFT", 600   -- a spot saved before 12-07: converted once, where it is now
+bagWindow:SetHeight(400)
+bagWindow:Hide()
+bagWindow:Show()
+local bp, _, _, bx, by = bagWindow:GetPoint()
+assert(bagStore.point == "BOTTOMLEFT" and bagStore.y == 200 and bp == "BOTTOMLEFT" and bx == 900 and by == 200)
+bagWindow.bottom = nil
+ui.control = true
+bagWindow:RunScript("OnMouseWheel", 1)
+ui.control = false
+bp, _, _, bx, by = bagWindow:GetPoint()
+assert(bp == "BOTTOMLEFT" and bagStore.point == "BOTTOMLEFT", "scaling keeps the bottom left")
 bagTitle:RunScript("OnMouseUp", "RightButton")
 bagIcon.mouseOver = true
 bagIcon:RunScript("OnMouseUp", "RightButton")

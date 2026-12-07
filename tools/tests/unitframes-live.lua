@@ -531,6 +531,41 @@ do
     local item = UF.LatencySetting(function() return true end, function() end)
     assert(item.name == "Show Latency" and item.default == true)
 end
+-- (_nmx 12-07) Channel Ticks, the separate Player Cast Bar's switch (off): a line where each tick lands
+do
+    local pc, getName = db.playerCastbar, env.C_Spell.GetSpellName
+    env.C_Spell.GetSpellName = function(id) return ({ [5143] = "Arcane Missiles", [25345] = "Arcane Missiles", [686] = "Shadow Bolt" })[id] end
+    UF.channelTickNames = nil
+    local function shown()
+        local n = 0
+        for _, tick in ipairs(cast.Ticks or {}) do if tick:IsShown() then n = n + 1 end end
+        return n
+    end
+    local function channel(spell, endMs) UF.UpdatePlayerCastExtras(cast, "UNIT_SPELLCAST_CHANNEL_START", true, nil, 1000, endMs or 6000, nil, spell) end
+    channel(25345)
+    assert(shown() == 0, "off by default")
+    pc.channelTicks = true
+    channel(25345)
+    assert(shown() == 4, "five missiles over 5 s, any rank: four lines between them")
+    channel(25345, 4000)
+    assert(shown() == 2, "a channel cut short keeps only the ticks still to come")
+    channel(686)
+    assert(shown() == 0, "a spell with no known tick rate: none")
+    channel(25345)
+    UF.UpdatePlayerCastExtras(cast, "UNIT_SPELLCAST_START", false, nil, 1000, 6000, nil, 5143)
+    assert(shown() == 0, "a cast: none")
+    cast.standalone = false
+    channel(25345)
+    assert(shown() == 0, "only the separate Player Cast Bar")
+    cast.standalone = true
+    channel(25345)
+    UF.HideCastExtras(cast)
+    assert(shown() == 0, "the cast's end hides them")
+    pc.channelTicks = nil
+    env.C_Spell.GetSpellName, UF.channelTickNames = getName, nil
+    local core = assert(io.open("Core.lua")):read("*a")
+    assert(core:find("channelTicks = false") and not core:find("channelTicks = true"), "Show Channel Ticks is off by default")
+end
 -- (11-25) Range Check never asks a "next swing" attack: those are in range at any distance
 do
     local class, known = env.UnitClass, {}
@@ -554,8 +589,26 @@ do
         UF.rangeKnown = nil
         return table.concat(UF.RangeKnown("harm"), ",")
     end
-    assert(list(75) == "75,2973", "before Wing Clip: Raptor Strike, or the frame fades in melee")
-    assert(list(75, 2974) == "75,2974")
+    -- (12-07, Shaggy) no Raptor Strike stand-in before Wing Clip: it kept the frame bright at any distance
+    assert(list(75) == "75", "before Wing Clip: the shots alone")
+    assert(list(75, 3044, 2974) == "75,3044,2974")
+    -- (12-07) no spell answers: about 28 yards by the interact distance, out of a fight only
+    local interact, combat = env.CheckInteractDistance, env.InCombatLockdown
+    local near
+    env.CheckInteractDistance = function(_, index) assert(index == 4) return near end
+    env.InCombatLockdown = function() return false end
+    near = false
+    assert(UF.FarByInteract("target") == true, "beyond 28 yards")
+    near = true
+    assert(UF.FarByInteract("target") == false)
+    near = nil
+    assert(UF.FarByInteract("target") == false, "no answer: bright")
+    near = false
+    local wasCombat = ui.combat
+    ui.combat = true
+    assert(UF.FarByInteract("target") == false, "never asked in a fight")
+    ui.combat = wasCombat
+    env.CheckInteractDistance, env.InCombatLockdown = interact, combat
     env.UnitClass, env.C_Spell, env.C_SpellBook, env.Enum.SpellBookSpellBank = class, spell, spells, enum
     UF.rangeKnown = nil
 end
@@ -997,6 +1050,16 @@ do
     assert(near(r, 0.2) and near(b, 0.6))
     r, g, b = UF.SampleHealthColor(tint, 1, 0.2, 0.4, 0.6)
     assert(near(r, green[1]), "a sample without a class colour: green")
+    -- the same colour again gets the same curve; a new one its own, and the first comes back unchanged
+    local T = UF.HealthTint
+    local g1, g2 = T.Gradient(0.2, 0.4, 0.6), T.Gradient(0.2, 0.4, 0.6)
+    local g3 = T.Gradient(0.6, 0.4, 0.2)
+    assert(g1 and g1 == g2 and g3 and g3 ~= g1 and T.Gradient(0.2, 0.4, 0.6) == g1, "a gradient per colour")
+    assert(T.Gradient(0.2004, 0.4, 0.6) == g1, "colours equal to 3 places share a curve")
+    local s1, s2 = T.Step(0.2, 0.4, 0.6), T.Step(0.2, 0.4, 0.6)
+    assert(s1 and s1 == s2 and s1 ~= g1 and T.Step(0.6, 0.4, 0.2) ~= s1 and T.Step(0.2, 0.4, 0.6) == s1, "a step per colour")
+    -- a secret class colour (a chained unit's): no curve, so the bar keeps that colour
+    assert(T.Gradient("hidden", "hidden", "hidden") == nil and T.Step("hidden", "hidden", "hidden") == nil)
     state.player.health = health
     env.C_CurveUtil, env.UnitHealthPercent, env.Enum.LuaCurveType = saved[1], saved[2], saved[3]
 end
@@ -1007,5 +1070,21 @@ do
     local m = rules[2]
     assert(m and m.threshold == 60 and m.format == "%d:%02d" and m.components[1].div == 60 and m.components[2].mod == 60,
         "from a minute: m:ss")
+end
+-- (EarnyC 12-07) Max Debuffs goes up to 16 (was 12)
+assert(UF.AuraAmount({ debuffAmount = 16 }, true, "target") == 16 and UF.AuraAmount({ debuffAmount = 40 }, true, "target") == 16)
+-- a unit frames refresh (fonts, palette, Copy to All Frames) reaches the flag carriers too: their fonts
+-- are the "flag" frame fonts, laid out by their own Refresh
+do
+    local savedFC, savedBoss = ns.FlagCarriers, ns.BossFrames
+    local calls = {}
+    ns.FlagCarriers = { initialized = true, Refresh = function() calls.flag = (calls.flag or 0) + 1 end }
+    ns.BossFrames = { initialized = true, Refresh = function() calls.boss = (calls.boss or 0) + 1 end }
+    UF:Refresh()
+    assert(calls.boss == 1, "the boss frames refresh with the unit frames")
+    assert(calls.flag == 1, "the flag carriers refresh with the unit frames")
+    ns.FlagCarriers = { initialized = false, Refresh = function() error("not loaded: no refresh") end }
+    UF:Refresh()
+    ns.FlagCarriers, ns.BossFrames = savedFC, savedBoss
 end
 print("PASS: unit frame startup, resource events, combat deferral and cast changes")

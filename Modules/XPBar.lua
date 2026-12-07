@@ -305,7 +305,7 @@ function Read.honor()
     }
 end
 
--- Show Pet XP (hunters; unie): the pet's XP, as Blizzard's Pet tab shows it (GetPetExperience). nil
+-- Show Pet XP (hunters): the pet's XP, as Blizzard's Pet tab shows it (GetPetExperience). nil
 -- with no pet out: the second section is then picked as before
 function Read.pet()
     if not (GetPetExperience and UnitExists("pet")) then return nil end
@@ -713,7 +713,7 @@ local function OnFlareMoved(_, layoutName, point, x, y)
     store.point, store.x, store.y = point, math.floor(x + 0.5), math.floor(y + 0.5)
 end
 
--- (bron7 11-30) SNAPPING in Edit Mode (with Snap to Elements on): flush above or below the action bars along the
+-- SNAPPING in Edit Mode (with Snap to Elements on): flush above or below the action bars along the
 -- bottom, centred on them, or against the screen's top or bottom edge. The bars have their own scale, so their
 -- edges are turned into the XP bar's units. Returns the centre to land on, or nil (FlareEditMode's snapper).
 XPB.SNAP = { distance = 12, gap = 0, frames = { "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight" } }

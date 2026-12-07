@@ -1,6 +1,42 @@
 # FlareUI changelog history
 
-Versions 7.2.3 and before. The latest versions are in [CHANGELOG.md](CHANGELOG.md).
+Versions 7.2.5 and before. The latest versions are in [CHANGELOG.md](CHANGELOG.md).
+
+# FlareUI 7.2.5
+
+Arrow keys for chat history, Threat Text with your pet, a Quest Progress font for nameplates, and fixes for jumping recipe tooltips and flickering buffs.
+
+Please tell us on Discord if any recipe tooltip still jumps.
+
+## New
+- **Chat, Arrow Keys for History** (off), in the **Edit Box** section. Up and Down alone go through the messages you sent, instead of Alt + Up and Alt + Down.
+- **Nameplates, Threat Text:** new choice **In a Group or with a Pet**. It also shows your threat when you're solo with your pet out.
+- **Nameplates, Fonts:** new **Quest Progress** font for the quest count beside the quest mark, like "3/8". It starts as your Health Text font.
+
+## Fixed
+- **Tooltips:** recipe tooltips no longer jump between two widths with lines spilling out of the border.
+- **Buffs:** a buff that is re-applied over and over, such as Demonic Knowledge, no longer replays **Arrival Animation** and makes the whole row flicker. New buffs still play it.
+- **Resource Bars:** the breath timer no longer counts past 1:00 while your breath refills.
+- **French:** translations for the 7.2.4 changes. By Brainc3ll.
+
+# FlareUI 7.2.4
+
+Name and health on two lines, health numbers on tooltips, a slower Loot Feed, and fixes for minimap addon buttons.
+
+## New
+- **Unit frames, Two-Line Text** (off), in each frame's Edit Mode **Text** section. It puts the name on top and the numbers under it, inside the health bar.
+  - On the player, target, focus, pet, target of target, target of focus, party, boss and flag carrier frames.
+  - FlareUI and Modern styles only.
+  - It needs a tall enough health bar. Raise **Height** if the text stays on one line.
+- **Tooltips, Health Bar:** new **Health Numbers** tick (off). It shows current and maximum health on the tooltip's health bar.
+- **Loot Feed, Line Time** (3 s), on the Bags & Looting page. It sets how long each line takes to rise and fade, up to 15 seconds. Raise it if lines go by too fast to read.
+
+## Fixed
+- **Minimap:** with HidingBar installed, FlareUI no longer moves addon buttons away from the map, so HidingBar collects them all.
+- **Minimap:** when an addon moves the map somewhere else, no black square is left where it was. By jonasherfort.
+- **Minimap drawer:** buttons from addons that bring their own copy of LibDBIcon now go in the drawer like other addon buttons. They no longer disappear or jump around when that addon moves or hides them. By jonasherfort.
+- **/way** accepts coordinates copied from websites: decimal commas (`/way 70,0 51,0`) and a note after the numbers.
+- **French:** translations for the 7.2.3 changes. By Brainc3ll.
 
 # FlareUI 7.2.3
 
