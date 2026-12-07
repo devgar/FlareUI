@@ -2199,12 +2199,32 @@ function PF.LayoutSlotTexts(f)
         local inset = T + ((not plate and at == near) and pad or 0)
         return (at == "LEFT" and inset) or (at == "RIGHT" and -inset) or 0
     end
+    -- the health bar's name slot (off the plate and Raid Style: the first slot holding a name pick)
+    local nameSlot, pick
+    if not (plate or raid) then
+        local healthSlots = PF.TileSlots(f, "health")
+        for _, slot in ipairs(BT.SLOTS) do
+            pick = BT.NameOf(healthSlots[slot])
+            if pick then nameSlot = slot break end
+        end
+    end
+    local nameY, numberY
     for _, bar in ipairs({ "health", "power" }) do
         local texts, barFrame = PF.TileSlotTexts(f, bar), bar == "health" and f.Health or f.Power
         local font = K.Font(key, bar)
         for _, slot in ipairs(BT.SLOTS) do
+            if slot ~= "right" then K.ApplyFont(texts[slot], font) end
+        end
+        -- Two-Line Text (#262): the name on a top line, the numbers under it (BarText.lua BT.TwoLines)
+        if bar == "health" then
+            local db = f.ctx and f.ctx.TextDb and f.ctx.TextDb() or st
+            nameY, numberY = BT.TwoLines(db and db.twoLineText, barFrame, f.Name, PF.TileSlots(f, "health"), texts, nameSlot)
+            -- (#284) on one line, numbers sharing the name's slot move off it
+            if not nameY then BT.Unshare(PF.TileSlots(f, "health"), nameSlot) end
+        end
+        for _, slot in ipairs(BT.SLOTS) do
             local fs, at = texts[slot], side[slot]
-            if slot ~= "right" then K.ApplyFont(fs, font) end
+            local y = bar == "health" and numberY or nil
             fs:ClearAllPoints()
             fs:SetJustifyH(at)
             if raid and bar == "power" and (st.powerHeight or 0) < 10 then
@@ -2213,7 +2233,7 @@ function PF.LayoutSlotTexts(f)
                 fs:SetPoint(foot, f.Health, foot, Inset(at), 2)
             else
                 -- (Raid Style: the health texts a little under the middle, clear of the name on top)
-                fs:SetPoint(at, barFrame, at, Inset(at), raid and bar == "health" and -4 or 0)
+                fs:SetPoint(at, barFrame, at, Inset(at), y or (raid and bar == "health" and -4) or 0)
             end
             if bar == "power" then fs:SetShown(f.powerShown and true or false) else fs:Show() end
         end
@@ -2224,11 +2244,7 @@ function PF.LayoutSlotTexts(f)
     -- (Forever Style's name box: always the full name, no option)
     if plate or raid then return end   -- (Raid Style: on top of the tile, as LayoutTexts placed it)
     local slots, texts = PF.TileSlots(f, "health"), PF.TileSlotTexts(f, "health")
-    local nameSlot, pick
-    for _, slot in ipairs(BT.SLOTS) do
-        pick = BT.NameOf(slots[slot])
-        if pick then nameSlot = slot break end
-    end
+    nameY = nameY or 0
     f.btFullName = BT.FullOf(pick or "fullname")
     local levelOnRing = f.ringKind ~= nil
     f.Name:SetShown(nameSlot and true or false)   -- (off the plate the slot alone decides)
@@ -2238,7 +2254,7 @@ function PF.LayoutSlotTexts(f)
     f.Name:ClearAllPoints()
     if at == "CENTER" then
         f.Name:SetJustifyH("CENTER")
-        f.Name:SetPoint("CENTER", f.Health, "CENTER", 0, 0)
+        f.Name:SetPoint("CENTER", f.Health, "CENTER", 0, nameY)
         return
     end
     local dir = at == "RIGHT" and -1 or 1
@@ -2247,10 +2263,15 @@ function PF.LayoutSlotTexts(f)
     if st.showLevel and not levelOnRing then
         f.Level:ClearAllPoints()
         f.Level:SetJustifyH(at)
-        f.Level:SetPoint(at, f.Health, at, Inset(at), 0)
+        f.Level:SetPoint(at, f.Health, at, Inset(at), nameY)
         f.Name:SetPoint(at, f.Level, other, dir * 3, 0)
     else
-        f.Name:SetPoint(at, f.Health, at, Inset(at), 0)
+        f.Name:SetPoint(at, f.Health, at, Inset(at), nameY)
+    end
+    -- (on two lines the name has the whole top line)
+    if nameY ~= 0 then
+        f.Name:SetPoint(other, f.Health, other, -dir * T, nameY)
+        return
     end
     -- (Knödel 11-30) the next text across the bar: numbers in the middle first, as the unit frames' (UF.PlaceSlots)
     local across = (BT.HasNumbers(slots.middle) and texts.middle) or texts[nameSlot == "left" and "right" or "left"]
@@ -3082,7 +3103,8 @@ ApplyPreview = function(f)
     if data.rgb then
         f.Health:SetStatusBarColor(K.SampleHealthColor(st, health, data.rgb[1], data.rgb[2], data.rgb[3]))
     elseif ns.ClassColorsOn(st) then
-        f.Health:SetStatusBarColor(K.SampleHealthColor(st, health, PreviewColor(class)))
+        local r, g, b = PreviewColor(class)
+        f.Health:SetStatusBarColor(K.SampleHealthColor(st, health, r, g, b, true))
     else
         f.Health:SetStatusBarColor(K.SampleHealthColor(st, health, ns.HEALTH_GREEN[1], ns.HEALTH_GREEN[2], ns.HEALTH_GREEN[3]))
     end
@@ -3213,7 +3235,7 @@ ApplyPreview = function(f)
         end
         t.Health:SetMinMaxValues(0, 1)
         t.Health:SetValue(sample.health)
-        t.Health:SetStatusBarColor(K.SampleHealthColor(TS(t), sample.health, r, g, b))
+        t.Health:SetStatusBarColor(K.SampleHealthColor(TS(t), sample.health, r, g, b, sample.class and ns.ClassColorsOn(TS(t))))
         t.Name:SetText(sample.name)
         -- (the enemy wears the skull)
         local st = TS(t)
@@ -3742,6 +3764,8 @@ local function BuildSettings()
             first = function() return IsRaidStyle() and ns.BarText.OldFirstOnly() end }),
         { name = L["Show Level"], kind = LEM.SettingType.Checkbox, default = D.showLevel ~= false, get = getS("showLevel"), set = setS("showLevel") },
         K.ValuesOnHoverSetting(getS("valuesOnHover"), setS("valuesOnHover")),
+        -- (#262) not on Forever Style's plate, nor Raid Style (its name sits on top of the tile)
+        K.TwoLineSetting(getS("twoLineText"), setS("twoLineText"), function() return onPlate() or IsRaidStyle() end),
         -- Level Disc Scale (per frame): the ring styles' level disc, with Show Level on
         { name = L["Level Disc Scale"], kind = LEM.SettingType.Slider, default = 100, minValue = 50, maxValue = 100, valueStep = 5,
           formatter = function(value) return value end,   -- plain: "100%" clips the value box
@@ -3806,6 +3830,12 @@ local function BuildSettings()
             return item
         end)(),
         K.ClassColorSetting(function() return ns.ClassColorsOn(S()) end, setS("classColor")),
+        -- (Av 12-06) Forever Style plate: a player's name box in the class colour even with Class Colours
+        -- off (UnitFramesRing UpdatePlate; off: the name box follows Class Colours)
+        { name = L["Class Colour Name Box"], kind = LEM.SettingType.Checkbox, default = false,
+          desc = L["Shows a player's name box in their class colour, even with Class Colours off."],
+          hidden = function() return not onPlate() end,
+          get = function() return getS("nameBoxClass")() or false end, set = setS("nameBoxClass") },
         K.SmoothBarsSetting(getS("smoothBars"), setS("smoothBars")),
         -- (per style, off)
         K.BarEdgeGlowSetting(getS("barEdgeGlow"), setS("barEdgeGlow")),

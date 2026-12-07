@@ -678,6 +678,24 @@ function BR.EntryLabel(entry, owner)
         or (entry.def and entry.def.label)
     return name or (entry.key or (entry.def and entry.def.key)) or "?"
 end
+-- A tooltip's title for a reminder with no spell or item to show: the buff's name, else what the
+-- reminder is about, with the labels the settings use (pro100tom 12-06)
+BR.KIND_TITLES = {
+    durability = "Low Durability", trinket = "Worn Trinkets", ammo = "Low Supplies", supply = "Low Supplies",
+    camp = "Camping and Rest", bag = "Camping and Rest", gathering = "Gathering Tracking", pet = "Pets",
+    blessing = "Blessing",
+}
+function BR.TipTitle(entry)
+    local def = entry and entry.def
+    if not def then return nil end
+    local name = (entry.castID and SpellName(entry.castID)) or next(entry.names or {}) or def.label
+    if name then return name end
+    if def.weapon then return def.weapon == "oil" and L["Weapon Oil / Stone"] or L["Weapon Buffs"] end
+    for field, label in pairs(BR.KIND_TITLES) do
+        if def[field] then return L[label] end
+    end
+    return def.group and L["Class Buffs"] or L["Buff Reminders"]
+end
 -- Hidden Reminders: every hidden one, ticked; unticking brings it back
 local hiddenTokens = {}
 function BR.HiddenTokens() return hiddenTokens end
@@ -1533,6 +1551,10 @@ local function Check(entry, before)
             end
         end
         if not missing then return 0, 1 end
+        -- (Duenke, GitHub #254) the Weapon Oil / Stone reminder only while an oil or stone that suits
+        -- the weapon is in your bags, as its tip says (it showed "none in bags" before). Only with Only Items
+        -- in Your Bags on (pro100tom 12-06): off, the plain "none in bags" icon stays as a restock reminder
+        if def.weapon == "oil" and (GetDb() or {}).consumablesInBags and not PickWeapon(entry) then return 0, 1 end
         local castID, icon, action = WeaponFix(entry)
         return 1, 1, "player", castID, icon, running, action, running and seconds or nil, running and charges or nil
     end
@@ -1780,6 +1802,8 @@ local function Check(entry, before)
         local food = def.key == "food" and ns.CharDB().buffFood
         -- (a drink saved as the food, in older versions: forgotten)
         if food and BR.IsDrink and BR.IsDrink(food) then food, ns.CharDB().buffFood = nil, nil end
+        -- (not that one in the bags: any other buff food there)
+        if def.key == "food" and not (food and ItemCount(food) > 0) and BR.BuffFoodInBags then food = BR.BuffFoodInBags() end
         if food and ItemCount(food) > 0 then
             return 1, 1, "player", nil, ItemIcon(food), running, { item = "item:" .. food, tipItem = food },
                 running and left or nil
@@ -1791,7 +1815,7 @@ local function Check(entry, before)
                 running and left or nil
         end
         -- Only Items in Your Bags (auras.reminder.consumablesInBags, off; Duenke, GitHub #230): food and
-        -- flask stay quiet while you carry none (food: the last buff food you ate, as above)
+        -- flask stay quiet while you carry none (food: the last buff food you ate, or any other buff food)
         if def.consumable and (GetDb() or {}).consumablesInBags then return 0, 1 end
         return 1, 1, "player", nil, nil, running, def.items and { text = L["Flask"], none = true } or nil,
             running and left or nil
@@ -1913,7 +1937,12 @@ local function Icon(i)
         if not BR.TooltipWanted() then return end
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         if self.tipItem then GameTooltip:SetItemByID(self.tipItem)
-        elseif self.spellID or self.tipSpell then GameTooltip:SetSpellByID(self.spellID or self.tipSpell) end
+        elseif self.spellID or self.tipSpell then GameTooltip:SetSpellByID(self.spellID or self.tipSpell)
+        else
+            -- (pro100tom 12-06) no spell or item to show: the reminder's name on top, so it isn't a guess
+            local title = BR.TipTitle(self.entry)
+            if title then GameTooltip:AddLine(title, 1, 1, 1) end
+        end
         if self.tipText then GameTooltip:AddLine(self.tipText, 1, 0.82, 0) end
         -- a weapon buff: which hand, and nothing to put on
         if self.hand then GameTooltip:AddLine(self.hand, 1, 0.82, 0) end
@@ -2093,11 +2122,12 @@ local function Show(shows, sample)
     local back = db.grow == "BACK"   -- left in a row, up in a column
     local list, parentRow, frame = icons, row, holder
     if sample then list, parentRow, frame = sample.icons, sample, sample end
-    -- From the Middle: the frame keeps room for every reminder that could show, and the icons sit in
-    -- its middle, so a placed frame grows both ways from its centre
+    -- The frame keeps room for every reminder that could show, so it never shrinks around the point Edit
+    -- Mode saved (often its centre: DamngedEllimist 12-06, Down / Up grew from the middle). Right / Down
+    -- start at its first edge, Left / Up at its far edge; From the Middle puts the icons in its middle
     local slots = #shows
-    if db.grow == "CENTER" and not sample then slots = math_max(slots, BR.EnabledCount()) end
-    local offset = (slots - #shows) * (size + spacing) / 2
+    if not sample then slots = math_max(slots, BR.EnabledCount()) end
+    local offset = db.grow == "CENTER" and (slots - #shows) * (size + spacing) / 2 or 0
     if sample or not BR.fading then frame:SetAlpha((db.alpha or 100) / 100) end
     for i, s in ipairs(shows) do
         local b
@@ -2923,6 +2953,42 @@ function BR:Init()
             end
         end
         if dropped then MatchFood() end
+    end
+    -- (damngedellimist 12-06) Any buff food in the bags, not only the last one eaten: a food whose
+    -- tooltip names Well Fed, in the game's own words (EasyController's ConsumableWheel and
+    -- ControllerForever's Potions tell buff food the same way). 19705 is Well Fed; 1248422 Forever's
+    -- Nutritious Food. Each item is read once (nil: its tooltip wasn't loaded yet, read again later).
+    BR.WELL_FED_SPELLS = { 19705, 1248422 }
+    BR.buffFoods = {}
+    function BR.IsBuffFood(id)
+        local known = BR.buffFoods[id]
+        if known ~= nil then return known end
+        if not (C_TooltipInfo and C_TooltipInfo.GetItemByID) then return false end
+        local ok, data = pcall(C_TooltipInfo.GetItemByID, id)
+        if not (ok and type(data) == "table" and type(data.lines) == "table" and #data.lines > 1) then return nil end
+        local names = {}
+        for _, spell in ipairs(BR.WELL_FED_SPELLS) do
+            local name = C_Spell.GetSpellName(spell)
+            if type(name) == "string" and name ~= "" then names[#names + 1] = name:lower() end
+        end
+        local found = false
+        for _, line in ipairs(data.lines) do
+            local text = line.leftText
+            if Readable(text) and type(text) == "string" then
+                text = text:lower()
+                for _, name in ipairs(names) do
+                    if text:find(name, 1, true) then found = true end
+                end
+            end
+        end
+        BR.buffFoods[id] = found
+        return found
+    end
+    -- the first buff food in the bags (never a drink), or nil
+    function BR.BuffFoodInBags()
+        for id, count in pairs(eaten.counts or {}) do
+            if count > 0 and BR.IsDrink(id) == false and BR.IsBuffFood(id) then return id end
+        end
     end
     function BR.FoodSpell(spellID)
         eaten.spells[spellID] = GetTime()

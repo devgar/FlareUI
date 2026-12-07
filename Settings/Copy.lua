@@ -801,6 +801,12 @@ ns.Copy = {
             section = "bl.lootFeedSection",
             tags = { "show money", "show skill-ups", "owned count", "item count", "how many" },
         },
+        ["bl.lootFeedTime"] = {
+            desc = L["How many seconds each line takes to rise and fade. Raise it if lines go by too fast to read."],
+            label = L["Line Time"],
+            section = "bl.lootFeedSection",
+            tags = { "loot feed speed", "slower", "duration", "how long", "fade time", "timer", "scroll speed" },
+        },
         ["bl.lootRolls"] = {
             desc = L["Swaps Blizzard's roll frames for one FlareUI loot roll window:\n* Need, Greed and Pass for each item\n* Everyone's choice and roll as they come in\n* Who leads, then who won"],
             label = L["Loot Roll Window"],
@@ -858,7 +864,7 @@ ns.Copy = {
             label = L["Only Items in Your Bags"],
             section = "br.consumablesSection",
             tags = { "bags", "carry", "have", "food", "flask", "consumables", "only in bags" },
-            tip = L["Food counts the last buff food you ate. Weapon Oil / Stone always works this way."],
+            tip = L["Food counts any food in your bags that gives Well Fed. Weapon Oil / Stone always works this way."],
         },
         ["br.consumablesWhere"] = {
             choices = { L["Always"], L["In Dungeons and Raids"], L["In Raids"], L["Mouseover"] },
@@ -1092,6 +1098,12 @@ ns.Copy = {
             section = "cdm.icons",
             tags = { "aura swipe", "yellow overlay" },
         },
+        ["ch.arrowHistory"] = {
+            desc = L["Lets Up and Down alone go through the messages you sent, instead of Alt + Up and Alt + Down."],
+            label = L["Arrow Keys for History"],
+            section = "ch.editBoxSection",
+            tags = { "up arrow", "previous message", "sent history", "last message", "alt arrow", "repeat message" },
+        },
         ["ch.border"] = {
             desc = L["The border around the chat. None hides it."],
             label = L["Border"],
@@ -1111,7 +1123,7 @@ ns.Copy = {
             label = L["Chat Style"],
             section = "ch.editBoxSection",
             tags = { "chat style", "im style", "classic style", "edit box always visible", "edit box hidden", "instant messenger" },
-            tip = L["With Position on Inside, an idle IM box hides under the chat. The Gamepad UI always uses IM Style."],
+            tip = L["With Position on Inside, the chat's lines stay above the idle IM box. The Gamepad UI always uses IM Style."],
         },
         ["ch.combatLog"] = {
             desc = L["Removes the Combat Log tab."],
@@ -1276,7 +1288,7 @@ ns.Copy = {
             section = "ch.formatting",
         },
         ["ch.whisperSound"] = {
-            choices = { L["Off"], L["Raid Warning"], L["Alarm"], L["Whisper"] },
+            choices = { L["Off"], L["Whisper"], L["Map Ping"], L["Toast"], L["Invite"], L["Alarm"], L["Raid Warning"] },
             desc = L["A sound when someone whispers you. Picking one plays it."],
             label = L["Whisper Sound"],
             section = "ch.notifications",
@@ -1380,6 +1392,13 @@ ns.Copy = {
             label = L["Pull Aggro Line"],
             section = "dm.threatBars",
             tip = L["110% of the tank's threat in melee, 130% at range. Not shown while you are the tank."],
+        },
+        ["dm.pullSound"] = {
+            choices = { L["Raid Warning"], L["Boss Whisper"], L["Ready Check"], L["Alarm"] },
+            desc = L["The sound Pull Warning plays. Picking one plays it."],
+            label = L["Pull Warning Sound"],
+            section = "dm.threatBars",
+            tags = { "aggro sound", "threat sound", "pull sound", "alert sound" },
         },
         ["dm.pullWarning"] = {
             choices = { L["None"], L["Flash"], L["Sound"] },
@@ -1926,6 +1945,12 @@ ns.Copy = {
             tags = { "name only font", "names only", "title font" },
             tip = L["Name Only Scale, on the Plate tab, makes it bigger or smaller for each unit type."],
         },
+        ["np.font.quest"] = {
+            desc = L["The quest count beside the quest mark, like \"3/8\"."],
+            label = L["Quest Progress"],
+            section = "np.fonts",
+            tags = { "quest text", "quest count", "quest font", "objective" },
+        },
         ["np.friendlyShow"] = {
             choices = { L["Off"], L["Always"], L["In Combat"] },
             desc = L["Whether friends get a plate:\n* Always: whenever they're in view\n* In Combat: only during fights, so you see who is low without them cluttering the world"],
@@ -2223,11 +2248,11 @@ ns.Copy = {
             tip = L["Bigger Plate, Safe Colour and Keep Mob Colour need Colour by Threat on."],
         },
         ["np.threatPercent"] = {
-            choices = { L["Off"], L["In a Group"], L["In an Instance"], L["Always"] },
-            desc = L["Shows your threat on the unit as a percentage beside the plate, while you have threat:\n* In a Group: in a party or raid\n* In an Instance: in dungeons, raids, battlegrounds and arenas\n* Always: solo too"],
+            choices = { L["Off"], L["In a Group"], L["In a Group or with a Pet"], L["In an Instance"], L["Always"], L["Left"], L["Right"] },
+            desc = L["Shows your threat on the unit as a percentage beside the plate, while you have threat:\n* In a Group: in a party or raid\n* In a Group or with a Pet: also solo while your pet is out\n* In an Instance: in dungeons, raids, battlegrounds and arenas\n* Always: solo too\n* Left, Right: the side it shows on, past the level box if it sits there"],
             label = L["Threat Text"],
             section = "np.threatSection",
-            tags = { "threat percent", "threat number", "aggro percent" },
+            tags = { "threat percent", "threat number", "aggro percent", "pet", "hunter", "warlock" },
             tip = L["Holding the mob, 200% is twice the next player's threat, and near 100% you're about to lose it. Not holding it, you pull at 100%. Green is safe, red is danger (tanks also get orange)."],
         },
         ["np.typeScale"] = {
@@ -2246,11 +2271,11 @@ ns.Copy = {
             tip = L["Title starts on for NPCs, off for players and Minor NPCs."],
         },
         ["np.wholePlate"] = {
-            choices = { L["None"], L["When You Fight"], L["When It Fights"] },
-            desc = L["When this unit leaves Name Only Mode and shows its whole plate:\n* When You Fight: while you are in a fight\n* When It Fights: while it is in a fight, with you or anyone"],
+            choices = { L["None"], L["When You Fight"], L["When It Fights"], L["Outside Cities"] },
+            desc = L["When this unit leaves Name Only Mode and shows its whole plate:\n* When You Fight: while you are in a fight\n* When It Fights: while it is in a fight, with you or anyone\n* Outside Cities: away from cities and inns"],
             label = L["Show Whole Plate"],
             section = "np.nameOnlySection",
-            tags = { "show plates in combat", "combat plates", "name only combat", "show bars in combat", "in combat", "fighting", "engaged" },
+            tags = { "show plates in combat", "combat plates", "name only combat", "show bars in combat", "in combat", "fighting", "engaged", "city", "cities", "town", "inn", "resting" },
         },
         ["np.width"] = {
             desc = L["How wide each plate's health bar is."],
@@ -2972,8 +2997,8 @@ ns.Copy = {
             tags = { "healing", "spell damage", "spell power" },
         },
         ["tt.healthBar"] = {
-            choices = { L["Off"], L["Below"], L["Inside"] },
-            desc = L["A health bar on unit tooltips, in FlareUI's look:\n* Below: under the tooltip\n* Inside: at the tooltip's bottom, which grows to hold it"],
+            choices = { L["Off"], L["Below"], L["Inside"], L["Health Numbers"] },
+            desc = L["A health bar on unit tooltips, in FlareUI's look:\n* Below: under the tooltip\n* Inside: at the tooltip's bottom, which grows to hold it\n* Health Numbers: current and maximum health on the bar"],
             label = L["Health Bar"],
             section = "tt.tweaks",
             tip = L["Its border takes the tooltip's border colour."],

@@ -3183,6 +3183,66 @@ Chat.EDIT_BG_IN = 1   -- (30 px tall)
 function Chat.EditBoxEdgeIn(db) return Chat.EditBoxStyle(db) == "flareui" and -2 or Chat.EDIT_BG_IN end
 local EditExtras = { SENT_MAX = 200, SEED = 100, PUSH_GAP = 2 }
 
+-- Arrow Keys for History (highbrowtripod, Malkkav 12-05; off): Up / Down alone go through the sent lines, as
+-- FlareUI did before 7.0.12. The game has two modes only (SetAltArrowKeyMode), so no other modifier. Off leaves
+-- Blizzard's Alt mode alone, and puts it back only on a box FlareUI changed.
+-- 7.2.5 set the mode only, which did nothing: Blizzard's chat box is ignoreArrows="true"
+-- (ChatFrameEditBoxTemplate), so out of Alt mode the box drops plain arrows instead of recalling lines. The
+-- recall is FlareUI's own, as before 7.0.12: a key hook, put on a box only once the switch is on, walking the
+-- saved lines (the same ones Blizzard's own list is seeded with). In chat lockdown (boss fights, rated PvP) the
+-- game refuses text an addon puts in the box, so the arrows do nothing there.
+function Chat.ApplyArrowHistory(eb, db)
+    if not (eb and eb.SetAltArrowKeyMode) then return end
+    if db and db.arrowHistory then
+        eb:SetAltArrowKeyMode(false)
+        eb.FlareUI_ArrowHistory = true
+        if not eb.FlareUI_ArrowHooked and eb.HookScript then
+            eb.FlareUI_ArrowHooked = true
+            eb:HookScript("OnKeyDown", EditExtras.OnArrow)
+            eb:HookScript("OnEditFocusLost", EditExtras.ResetRecall)
+        end
+    elseif eb.FlareUI_ArrowHistory then
+        eb:SetAltArrowKeyMode(true)
+        eb.FlareUI_ArrowHistory = nil
+    end
+end
+
+function EditExtras.ChatLocked()
+    if not (C_ChatInfo and C_ChatInfo.InChatMessagingLockdown) then return false end
+    local ok, locked = pcall(C_ChatInfo.InChatMessagingLockdown)
+    return not ok or not canaccessvalue(locked) or locked and true or false
+end
+
+function EditExtras.ResetRecall(eb)
+    eb.FlareUI_HistoryPos, eb.FlareUI_Draft = nil, nil
+end
+
+function EditExtras.OnArrow(eb, key)
+    if not eb.FlareUI_ArrowHistory or (key ~= "UP" and key ~= "DOWN") or IsControlKeyDown() then return end
+    -- the name list under a half-typed whisper uses the arrows itself
+    local auto = _G.AutoCompleteBox
+    if auto and auto:IsShown() and auto.parent == eb then return end
+    if EditExtras.ChatLocked() then return end
+    local list = EditExtras.Sent()
+    if #list == 0 then return end
+    local pos = eb.FlareUI_HistoryPos or 0
+    if key == "UP" then
+        if pos == 0 then
+            local text = eb:GetText()
+            eb.FlareUI_Draft = canaccessvalue(text) and text or ""
+        end
+        pos = math_min(pos + 1, #list)
+    elseif pos == 0 then
+        return
+    else
+        pos = pos - 1
+    end
+    eb.FlareUI_HistoryPos = pos
+    local text = (pos == 0) and (eb.FlareUI_Draft or "") or list[#list - pos + 1]
+    eb:SetText(text)
+    eb:SetCursorPosition(#text)
+end
+
 function EditExtras.Sent()
     local char = ns.CharDB()
     char.sentHistory = char.sentHistory or {}
@@ -3196,6 +3256,7 @@ end
 -- by addon code at the next login they would not run (Blizzard keeps them for the session).
 function EditExtras.Record(eb, text)
     if EditExtras.seeding then return end
+    EditExtras.ResetRecall(eb)   -- a line sent: Arrow Keys for History starts again from the newest
     if not (canaccessvalue(text) and type(text) == "string" and text ~= "") then return end
     local command = text:match("^(/%S+)")
     if command and IsSecureCmd then
@@ -3289,6 +3350,11 @@ function EditExtras.Setup(eb)
     end, EditExtras)
     EventRegistry:RegisterCallback("ChatFrame.OnEditBoxFocusLost", function(_, box)
         if not (box and box.FlareUI_EditExtras) then return end
+        -- IM Inside: the idle box stays over its own window, and so do the lines (Chat.IdlePush)
+        if Chat.IMKeepsPush(GetDb()) and not box.isGM then
+            if box.FlareUI_PushedFrame ~= box.chatFrame then Chat.IdlePush(box, GetDb()) end
+            return
+        end
         if box.FlareUI_PushedFrame then
             EditExtras.Push(box.FlareUI_PushedFrame, 0)
             box.FlareUI_PushedFrame = nil
@@ -3423,18 +3489,57 @@ function Chat.SampleEditArt(eb, db)
     eb.Bg:SetShown(not show)
 end
 
--- An idle IM-style edit box (see StyleEditBox): hidden under the window when it sits Inside, else
--- Blizzard's own idle look (ChatFrameEditBoxMixin:Deactivate: 0.35, LOW), also after a move out
+-- An idle IM-style edit box (see StyleEditBox): Blizzard's own idle look (ChatFrameEditBoxMixin:Deactivate:
+-- 0.35, LOW) wherever it sits, following the chat's fade (Chat.IdleAlpha; Malkkav 12-06): in sight while
+-- the window is up, gone once it rests at its Faded Opacity (gerudoku 12-06: it stayed over a faded chat).
+-- (Obliged 12-05) Inside, a link on the last line under the box took no click: its window's lines stay up
+-- over it, as while typing (Chat.IMKeepsPush), so no line is under it. The Gamepad UI keeps the hidden
+-- Inside box.
 Chat.IM_IDLE_ALPHA = 0.35
+function Chat.IMKeepsPush(db)
+    return C_CVar.GetCVar("chatStyle") == "im" and not ns.IsGamepadUI()
+        and db ~= nil and (db.editBoxPosition or "inside") == "inside"
+end
+-- The idle box's opacity: Blizzard's 0.35 while the window is up, down to nothing as the window falls to
+-- its Faded Opacity (the box is the window's child, so the window's own alpha applies on top)
+function Chat.IdleAlpha(eb, db)
+    local frame, V = eb.chatFrame, ns.Visibility
+    if not (frame and db and Chat.Fades and Chat.Fades(db) and V) then return Chat.IM_IDLE_ALPHA end
+    local min = V:GetMinAlpha("chat") / 100
+    if min >= 1 then return Chat.IM_IDLE_ALPHA end
+    local alpha = frame.FlareUI_TargetAlpha or frame.FlareUI_WindowAlpha or Chat.fadeAlpha or 1
+    local share = math_max(0, math_min(1, (alpha - min) / (1 - min)))
+    return Chat.IM_IDLE_ALPHA * share
+end
 function Chat.IdleIMBox(eb, db)
+    Chat.IdlePush(eb, db)
     if C_CVar.GetCVar("chatStyle") ~= "im" or eb.isGM then return end
-    local gamepad = ns.IsGamepadUI()
-    if not db or (db.editBoxPosition or "inside") == "inside" then
-        eb:SetAlpha(0)
-        if not gamepad then eb:SetFrameStrata("BACKGROUND") end
-    else
-        eb:SetAlpha(Chat.IM_IDLE_ALPHA)
-        if not gamepad then eb:SetFrameStrata("LOW") end
+    if ns.IsGamepadUI() then
+        eb:SetAlpha((not db or (db.editBoxPosition or "inside") == "inside") and 0 or Chat.IM_IDLE_ALPHA)
+        return
+    end
+    eb:SetAlpha(Chat.IdleAlpha(eb, db))
+    eb:SetFrameStrata("LOW")
+end
+-- a window's fade step: its idle IM box follows (Chat:SetChatFrameAlpha)
+function Chat.FadeIdleBox(chatFrame)
+    local eb = chatFrame.editBox
+    if not eb or eb.isGM or eb:IsForbidden() or ns.IsGamepadUI() or Chat.BoxFocused(eb) then return end
+    if C_CVar.GetCVar("chatStyle") ~= "im" then return end
+    eb:SetAlpha(Chat.IdleAlpha(eb, GetDb()))
+end
+
+-- the idle box's own window keeps its lines up while IM Inside holds it; else they come back down
+function Chat.IdlePush(eb, db)
+    if eb.HasFocus and eb:HasFocus() then return end   -- (an open box: EditExtras.PushFor's)
+    local frame = eb.chatFrame
+    if Chat.IMKeepsPush(db) and not eb.isGM and frame then
+        if eb.FlareUI_PushedFrame and eb.FlareUI_PushedFrame ~= frame then EditExtras.Push(eb.FlareUI_PushedFrame, 0) end
+        eb.FlareUI_PushedFrame = frame
+        EditExtras.Push(frame, Chat.EDIT_INSIDE_Y + EditExtras.PUSH_GAP)
+    elseif eb.FlareUI_PushedFrame then
+        EditExtras.Push(eb.FlareUI_PushedFrame, 0)
+        eb.FlareUI_PushedFrame = nil
     end
 end
 
@@ -3476,11 +3581,10 @@ function Chat:StyleEditBox(chatFrame, db)
     end
     if eb.headerSuffix then eb.headerSuffix:Hide(); if eb.headerSuffix.SetAlpha then eb.headerSuffix:SetAlpha(0) end; if eb.headerSuffix.SetTexture then eb.headerSuffix:SetTexture(nil) end end
 
-    -- In IM style the idle edit box over the window's last lines (Edit Box Position Inside) is invisible
-    -- and below the chat window, so a click on a link under it reaches the link; ActivateChat restores
-    -- both. Above or Below the window there is nothing under it: Blizzard's own idle box stays (faint,
-    -- clickable; GitHub #199). Never touch its mouse or hook ActivateChat: both stopped Enter from
-    -- opening the chat. The Gamepad UI keeps its strata.
+    -- In IM style the idle edit box keeps Blizzard's own idle look (faint, clickable; GitHub #199) wherever
+    -- it sits; Inside, its window's lines stay up over it (Chat.IdleIMBox), so no line is under it. Never
+    -- touch its mouse or hook ActivateChat: both stopped Enter from opening the chat. The Gamepad UI keeps
+    -- its strata and the hidden Inside box.
     if not eb.FlareUI_IMHooked then
         eb.FlareUI_IMHooked = true
         hooksecurefunc(eb, "Deactivate", function(self) Chat.IdleIMBox(self, GetDb()) end)
@@ -3521,6 +3625,7 @@ function Chat:StyleEditBox(chatFrame, db)
     bg:SetShown(not blizzardArt)
 
     eb:SetHistoryLines(100)
+    Chat.ApplyArrowHistory(eb, db)
     EditExtras.Setup(eb)
 
     local path, size, flags = GetFontData(db.editBoxFont)
@@ -4092,6 +4197,7 @@ function Chat:SetChatFrameAlpha(chatFrame, alpha)
     chatFrame.FlareUI_IgnoreAlpha = true
     chatFrame:SetAlpha(alpha)
     chatFrame.FlareUI_IgnoreAlpha = false
+    Chat.FadeIdleBox(chatFrame)
     -- on the Meter tab the meter fades with the window it stands in
     if Chat:MeterTabActive() and chatFrame == SelectedDocked() then ns.DamageMeter:SetChatTabAlpha(alpha) end
 end
@@ -4791,7 +4897,8 @@ function Chat.ApplyWantedChatStyle()
 end
 
 -- Whisper Sound (Tweaks): a sound as a whisper comes in, the Buff Reminders' choices
-Chat.WHISPER_SOUNDS = { raidwarning = "RAID_WARNING", alarm = "ALARM_CLOCK_WARNING_3", whisper = "TELL_MESSAGE" }
+Chat.WHISPER_SOUNDS = { raidwarning = "RAID_WARNING", alarm = "ALARM_CLOCK_WARNING_3", whisper = "TELL_MESSAGE",
+    toast = "UI_BNET_TOAST", ping = "MAP_PING", invite = "IG_PLAYER_INVITE" }   -- (Prisma 12-06: three in between)
 function Chat.PlayWhisperSound(always)
     local db = GetDb()
     local kit = db and Chat.WHISPER_SOUNDS[db.whisperSound or "off"]

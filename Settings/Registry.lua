@@ -45,7 +45,11 @@ local GROUPS = { "top", "combat", "map", "interface", "bottom" }
 -- FlareUI's version starts with it, until the player has opened the row's page once (db.global.newSeen).
 -- Filled by tools/newtags.js on each release.
 Settings.NEW = {
+    ["bl.lootFeedTime"] = "7.2",
+    ["ch.arrowHistory"] = "7.2",
+    ["dm.pullSound"] = "7.2",
     ["np.font.cc"] = "7.2",
+    ["np.font.quest"] = "7.2",
     ["np.hideDebuffs"] = "7.2",
     ["np.softAlpha"] = "7.2",
     ["np.softScale"] = "7.2",
@@ -417,7 +421,7 @@ function Row:ResetValue()
     if key == 'ch.channelNames' then return D('chat.channelNames') or (D('chat.shortChannels') and 'number' or 'full') end
     if key == 'qol.uiScale' then return 'blizzard' end
     if key == 'qol.uiScaleCustom' then return 100 end
-    if key == 'tt.healthBar' then return D('tooltips.hideHealthBar') and 'off' or (D('tooltips.healthBarPlace') == 'inside' and 'inside' or 'below') end
+    if key == 'tt.healthBar' then return D('tooltips.hideHealthBar') and 'off' or ((D('tooltips.healthBarPlace') == 'inside' and 'inside' or 'below') .. (D('tooltips.healthBarNumbers') and ',numbers' or '')) end
     if key == 'tt.classNames' then return D('tooltips.nameColor') == 'class' end
     local hide = ({['ch.social']='chat.socialHide',['ch.channels']='chat.channelHide',['ch.menu']='chat.menuHide'})[key]
     if hide then return not D(hide) end
@@ -475,7 +479,11 @@ end
 -- every background opacity, in steps of 1%
 -- The alert sounds (Whisper Sound, Buff Reminders' Sound): one played on its own, for the dropdowns'
 -- speaker buttons (Panel.lua, row.soundPreview)
-Settings.ALERT_SOUNDS = { raidwarning = "RAID_WARNING", alarm = "ALARM_CLOCK_WARNING_3", whisper = "TELL_MESSAGE" }
+-- (12-06, Prisma) Ping, Toast and Invite sit between the quiet Whisper and the loud Raid Warning; Boss
+-- Whisper and Ready Check are for Pull Warning Sound
+Settings.ALERT_SOUNDS = { raidwarning = "RAID_WARNING", alarm = "ALARM_CLOCK_WARNING_3", whisper = "TELL_MESSAGE",
+    toast = "UI_BNET_TOAST", ping = "MAP_PING", invite = "IG_PLAYER_INVITE",
+    bosswhisper = "UI_RAID_BOSS_WHISPER_WARNING", readycheck = "READY_CHECK" }
 function Settings:PlayAlertSound(value)
     local kit = self.ALERT_SOUNDS[value]
     local id = kit and SOUNDKIT and SOUNDKIT[kit]

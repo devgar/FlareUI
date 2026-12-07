@@ -134,4 +134,65 @@ do
     assert(not menus[1].menu.boxes["Health Max"].isOn(), "not mirrored: Left is the stored left")
     _G.LibStub = nil
 end
+-- Two-Line Text (#262): both lines only on a bar tall enough for them, and only with numbers to put under
+do
+    local function font(size) return { GetFont = function() return "font", size end } end
+    local function bar(h) return { GetHeight = function() return h end } end
+    local name = font(12)
+    local slots = { left = { fullname = 1 }, middle = {}, right = { value = 1 } }
+    local texts = { left = font(12), middle = font(12), right = font(10) }
+    local nameY, numberY = BT.TwoLines(true, bar(30), name, slots, texts, "left")
+    assert(nameY == (10 + 1) / 2 and numberY == -(12 + 1) / 2, "the two lines, centred together")
+    assert(BT.TwoLines(true, bar(24), name, slots, texts, "left") == nil, "too short: one line")
+    assert(BT.TwoLines(false, bar(30), name, slots, texts, "left") == nil, "off: one line")
+    assert(BT.TwoLines(true, bar(30), name, slots, texts, nil) == nil, "no name in the bar: one line")
+    local nameOnly = { left = { fullname = 1 }, middle = {}, right = {} }
+    assert(BT.TwoLines(true, bar(30), name, nameOnly, texts, "left") == nil, "no numbers: one line")
+end
+-- (#284) with Two-Line Text on, a name shares its slot with numbers; off, a name still stands alone
+do
+    local udb = { twoLineText = true, barText = { health = { left = {}, middle = {}, right = {} } } }
+    BT.Toggle(udb, "health", "middle", "plain", "percent")
+    BT.Toggle(udb, "health", "middle", "plain", "fullname")
+    local mid = BT.Slots(udb, "health", "plain").middle
+    assert(mid.fullname and mid.percent, "a name joins the numbers")
+    assert(BT.Ordered(mid)[1] == "fullname", "the name lists first: it is the top line")
+    BT.Toggle(udb, "health", "middle", "plain", "value")
+    mid = BT.Slots(udb, "health", "plain").middle
+    assert(mid.fullname and mid.percent and mid.value, "a number keeps the name")
+    BT.Toggle(udb, "health", "middle", "plain", "lastname")
+    mid = BT.Slots(udb, "health", "plain").middle
+    assert(mid.lastname and not mid.fullname and mid.percent, "one name at a time, the numbers stay")
+    BT.Toggle(udb, "health", "middle", "plain", "lastname")
+    mid = BT.Slots(udb, "health", "plain").middle
+    assert(not mid.lastname and mid.percent and mid.value, "unticking the name leaves the numbers")
+    assert(text(mid) == "90% / 1800")
+    -- the numbers line comes from the name's own slot when it holds the numbers
+    local function font(size) return { GetFont = function() return "font", size end } end
+    local slots = { left = {}, middle = { fullname = 1, percent = 2 }, right = {} }
+    local nameY = BT.TwoLines(true, { GetHeight = function() return 30 end }, font(12), slots,
+        { left = font(12), middle = font(12), right = font(12) }, "middle")
+    assert(nameY, "a shared slot puts its numbers under the name")
+    udb.twoLineText = nil
+    BT.Toggle(udb, "health", "middle", "plain", "fullname")
+    mid = BT.Slots(udb, "health", "plain").middle
+    assert(mid.fullname and not mid.percent, "off: a name stands alone again")
+end
+-- (#284) on one line a shared slot's numbers move off the name: to a free slot, the other side first,
+-- else onto the other side's numbers
+do
+    local s1 = { left = { fullname = 1, percent = 2 }, middle = {}, right = {} }
+    BT.Unshare(s1, "left")
+    assert(s1.left.fullname and not s1.left.percent and s1.right.percent, "to the free side across")
+    local s2 = { left = {}, middle = { fullname = 1, value = 2 }, right = { max = 1 } }
+    BT.Unshare(s2, "middle")
+    assert(s2.left.value and not s2.middle.value and not s2.right.value, "to the free side")
+    local s3 = { left = { fullname = 1, value = 2 }, middle = { lost = 1 }, right = { max = 1 } }
+    BT.Unshare(s3, "left")
+    assert(text(s3.right) == "2000 / 1800" and not s3.left.value, "no free slot: after the other side's numbers")
+    local s4 = { left = { fullname = 1 }, middle = {}, right = { value = 1 } }
+    BT.Unshare(s4, "left")
+    assert(text(s4.right) == "1800" and next(s4.middle) == nil, "a name alone: nothing moves")
+    BT.Unshare(s4, nil)
+end
 print("bartext-order: ok")

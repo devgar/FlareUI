@@ -729,8 +729,9 @@ Row{ key = "np.nameOnlyLevel", path = "nameOnlyLevel", tab = "style", section = 
 Row{ key = "np.nameOnlyTarget", path = "nameOnlyTarget", tab = "style", section = "np.nameOnlySection", half = true, disabled = NameOnlyOff }
 -- Show Whole Plate: when this type leaves Name Only Mode. Per type, in this section: When You Fight
 -- (nameplates.combatPlates) and When It Fights (nameplates.fightingPlates), each saved as a list of types.
-local WHOLE_LISTS = { you = "nameplates.combatPlates", it = "nameplates.fightingPlates" }
-local WHOLE_SPEC = { exclusive = { "none" }, tokens = { "you", "it" }, empty = "none" }
+-- Outside Cities (nameplates.outsidePlates, 12-06): while you are not resting (cities and inns count)
+local WHOLE_LISTS = { you = "nameplates.combatPlates", it = "nameplates.fightingPlates", out = "nameplates.outsidePlates" }
+local WHOLE_SPEC = { exclusive = { "none" }, tokens = { "you", "it", "out" }, empty = "none" }
 local function InList(path, kind)
     for token in tostring(S:GetPath(path) or "none"):gmatch("[^,]+") do if token == kind then return true end end
     return false
@@ -744,17 +745,17 @@ local function SetInList(path, kind, on)
     S:SetPath(path, #out > 0 and table.concat(out, ",") or "none")
 end
 Row{ key = "np.wholePlate", kind = "dropdown", tab = "style", section = "np.nameOnlySection", disabled = NameOnlyOff,
-    toggles = WHOLE_SPEC, choices = { "none", { divider = true }, "you", "it" },
+    toggles = WHOLE_SPEC, choices = { "none", { divider = true }, "you", "it", "out" },
     get = function()
         local on = {}
-        if InList(WHOLE_LISTS.you, PIN.kind) then on[#on + 1] = "you" end
-        if InList(WHOLE_LISTS.it, PIN.kind) then on[#on + 1] = "it" end
+        for _, token in ipairs(WHOLE_SPEC.tokens) do
+            if InList(WHOLE_LISTS[token], PIN.kind) then on[#on + 1] = token end
+        end
         return #on > 0 and table.concat(on, ",") or "none"
     end,
     set = function(v)
         local on = ns.Conditions.Set(v, WHOLE_SPEC)
-        SetInList(WHOLE_LISTS.you, PIN.kind, on.you)
-        SetInList(WHOLE_LISTS.it, PIN.kind, on.it)
+        for _, token in ipairs(WHOLE_SPEC.tokens) do SetInList(WHOLE_LISTS[token], PIN.kind, on[token]) end
     end,
     resetValue = function() return "none" end }
 
@@ -965,18 +966,27 @@ do
         choices = { "none", { divider = true }, "glow", "flash", "scale", "safe", "keep" }, get = get, set = set, resetValue = reset }
 end
 -- (a switch before; Always and Off keep its saved true and false)
-Row{ key = "np.threatPercent", kind = "choice", choices = { "off", "groups", "instances", "always" }, tab = "extras", section = "np.threatSection",
-    get = function()
-        local v = TV("threatPercent")
-        if v == true then return "always" end
-        return v or "off"
-    end,
-    set = function(v)
+-- (Malkkav 12-06) under a line, its side: Left or Right, a radio pair kept by every "when" choice (threatSide)
+local THREAT_SPEC = { exclusive = { "off", "groups", "groupsPet", "instances", "always" }, tokens = {}, empty = "off",
+    keep = { left = true, right = true }, rivals = { left = "right", right = "left" } }
+local function ThreatValue(when, side)
+    if when == true then when = "always" end
+    return (when or "off") .. "," .. (side == "left" and "left" or "right")
+end
+Row{ key = "np.threatPercent", kind = "dropdown", toggles = THREAT_SPEC, tab = "extras", section = "np.threatSection",
+    choices = { "off", "groups", "groupsPet", "instances", "always", { divider = true }, "left", "right" },
+    get = function() return ThreatValue(TV("threatPercent"), TV("threatSide")) end,
+    set = function(value)
         local np = NP()
-        if v == "always" then v = true elseif v == "off" then v = false end
-        if np then np.TypeSet(PIN.kind, "threatPercent", v) end
+        if not np then return end
+        local when, kept = ns.Conditions.SplitKeep(value, THREAT_SPEC)
+        local side
+        for _, token in ipairs(kept) do side = token end
+        if when == "always" then when = true elseif when == "off" then when = false end
+        np.TypeSet(PIN.kind, "threatPercent", when)
+        if side then np.TypeSet(PIN.kind, "threatSide", side) end
     end,
-    resetValue = function() return "off" end }
+    resetValue = function() return ThreatValue(TypeDefault("threatPercent"), TypeDefault("threatSide")) end }
 -- Special Colours: each a switch (its colour is picked in Pick Your Colours)
 local function NoMobTypes()
     return not (TV("colorBoss") or TV("colorElite") or TV("colorCaster") or TV("colorTrivial"))
@@ -1311,6 +1321,7 @@ S:FontRows{ module = "np", tab = "fonts", section = "np.fonts", apply = Refresh,
     { key = "nameOnly", path = "nameplates.nameOnlyFont" },
     { key = "health", path = "nameplates.healthFont" },
     { key = "level", path = "nameplates.levelFont" },
+    { key = "quest", path = "nameplates.questFont" },
     { key = "cast", path = "nameplates.castFont" },
     { key = "cc", path = "nameplates.ccFont", autoSize = true },
 } }

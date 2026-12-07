@@ -89,6 +89,8 @@ S:Row{ key = "ch.editBoxBorder", kind = "choice", choices = { "none", "thin", "t
     hidden = function() return S:GetPath("chat.editBoxStyle") == "flareui" end }
 S:Row{ key = "ch.editBox", kind = "choice", path = "chat.editBoxPosition",
     choices = { "inside", "below", "above" }, apply = Refresh, section = "ch.editBoxSection" }
+-- Arrow Keys for History (off): Up / Down alone go through what you sent (Modules/Chat.lua Chat.ApplyArrowHistory)
+S:Row{ key = "ch.arrowHistory", path = "chat.arrowHistory", apply = Refresh, section = "ch.editBoxSection" }
 -- Notifications: Tab Glow and Whisper Sound, a section of their own below Edit Box
 -- Tab Glow: which kinds of lines light an unseen tab; None (or nothing ticked) lights
 -- none. Mute Tab on a tab's right click keeps one tab dark (Modules/Chat.lua TAB GLOW).
@@ -97,7 +99,7 @@ S:Row{ key = "ch.unreadGlow", kind = "dropdown", path = "chat.unreadGlow", apply
     toggles = { exclusive = { "none" }, tokens = { "say", "yell", "party", "raid", "guild", "whisper", "channel" }, empty = "none" } }
 -- Whisper Sound (Notifications, under Tab Glow); picking one plays it
 S:Row{ key = "ch.whisperSound", kind = "choice", path = "chat.whisperSound", section = "ch.notifications",
-    choices = { "off", "raidwarning", "alarm", "whisper" }, soundPreview = function(v) S:PlayAlertSound(v) end,
+    choices = { "off", "whisper", "ping", "toast", "invite", "alarm", "raidwarning" }, soundPreview = function(v) S:PlayAlertSound(v) end,
     apply = function() if ns.Chat and ns.Chat.PlayWhisperSound then ns.Chat.PlayWhisperSound(true) end end }
 
 -- in pairs: copying and history, what's hidden, the lines (Copy Chat Links and Link Tooltips on

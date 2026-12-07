@@ -216,7 +216,7 @@ C.TYPE_KEYS = {
     -- so do the colours, picked in their own window)
     rarityIcon = true, factionIcon = true, combo = true, comboScale = true, questIcon = true, questProgress = true,
     threat = true, threatGlow = true, aggroFlash = true, threatScale = true, threatPercent = true, threatSafe = true, threatKeepHeld = true,
-    execute = true, colorBoss = true, colorElite = true, colorCaster = true, colorTrivial = true, mobTypesWhere = true,
+    threatSide = true, execute = true, colorBoss = true, colorElite = true, colorCaster = true, colorTrivial = true, mobTypesWhere = true,
     groupColor = true, raidColor = true,
     castIcon = true, castTimer = true, castTarget = true, kickReady = true, castKickMark = true, castTargetedFlash = true, castImportant = true,
     -- the Auras and Aura Positions sections
@@ -419,6 +419,7 @@ local function CacheSettings(cache)
     cache.shared = shared
     cache.combatTypes = CombatTypes(shared.combatPlates)
     cache.fightTypes = CombatTypes(shared.fightingPlates)
+    cache.outsideTypes = CombatTypes(shared.outsidePlates)
     cache.colors = C.COLORS
     if shared.palette == "custom" and type(shared.customColors) == "table" then
         local colors = setmetatable({}, { __index = C.COLORS })
@@ -1085,7 +1086,8 @@ end
 
 -- THREAT PERCENTAGE'S PLACE: never over the name. A box in the level box's look,
 -- shown while there is threat. (#145 Zackarias) its own box always, never in the
--- level's place: on the side away from the level box or disc, or on the right with none. It fits
+-- level's place. (Malkkav 12-06) On the side the player picks (threatSide, Right by default), always
+-- further out than the level: past the level box or disc on that side, else beside the bar. It fits
 -- "100%" in the level's font. The quest icon, marker and Crowd Control on that side move out while it
 -- shows. Not on Name Only plates.
 C.THREAT_BOX_PAD = 6   -- room round the text in the box
@@ -1097,7 +1099,9 @@ function NP.LayoutThreat(p, db)
     p.threatBoxShown = false
     p.threatInLevel = false
     p.threatBoxOn = db.threatPercent and db.threatPercent ~= "off" and not p.nameOnly and not p.hiddenPlate or false
-    p.threatSide = (p.levelAnchor and p.levelSide == "right") and "left" or "right"
+    p.threatSide = db.threatSide == "left" and "left" or "right"
+    -- (outside the level box or disc when it sits on the same side; Follow Name has none)
+    local inner = (p.levelAnchor and p.levelSide == p.threatSide) and p.levelAnchor or p.box
     if p.threatBoxOn then
         local boxH = p.boxH or db.height
         ApplyFontTo(fs, db.levelFont)
@@ -1108,9 +1112,9 @@ function NP.LayoutThreat(p, db)
         box:SetSize(math_max(boxH, math_floor(textW + C.THREAT_BOX_PAD + 0.5)), boxH)
         fs:SetText("")
         if p.threatSide == "left" then
-            box:SetPoint("RIGHT", p.box, "LEFT", -1, 0)
+            box:SetPoint("RIGHT", inner, "LEFT", -1, 0)
         else
-            box:SetPoint("LEFT", p.box, "RIGHT", 1, 0)
+            box:SetPoint("LEFT", inner, "RIGHT", 1, 0)
         end
         local bgIn = p.bgInset or 0
         NP.Background(box, bgIn, p.bgCut or bgIn, (db.bgOpacity or 90) / 100)
@@ -1181,12 +1185,12 @@ end
 -- Target Highlight arrows sit right against the plate; while one shows, everything on its side makes
 -- room for it (p.sideRoom). NP.UpdateTargetLook asks for a new layout when they come and go.
 function NP.PlaceSides(p, iconOn, textOn)
-    -- (the threat box sits on the side away from the level: NP.LayoutThreat)
+    -- (the threat box is the outermost on its side, past a level there: NP.LayoutThreat)
     local threatShown = p.threatBoxShown
-    local leftOf = (p.levelAnchor and p.levelSide ~= "right") and p.levelAnchor
-        or (threatShown and p.threatSide == "left" and p.threatBox) or p.box
-    p.rightOf = (p.levelAnchor and p.levelSide == "right") and p.levelAnchor
-        or (threatShown and p.threatSide == "right" and p.threatBox) or p.box
+    local leftOf = (threatShown and p.threatSide == "left" and p.threatBox)
+        or (p.levelAnchor and p.levelSide ~= "right" and p.levelAnchor) or p.box
+    p.rightOf = (threatShown and p.threatSide == "right" and p.threatBox)
+        or (p.levelAnchor and p.levelSide == "right" and p.levelAnchor) or p.box
     p.leftOf = leftOf
     if p.questie then pcall(NP.FixQuestie, p) end
     local gap, questGap = C.SIDE_GAP, C.QUEST_GAP
@@ -1823,7 +1827,9 @@ function NP.Layout(p)
     p.quest:SetTexture(C.QUEST_FILE, nil, nil, "TRILINEAR")
     p.quest:SetSize(markSize * C.QUEST_WIDTH, markSize)
     p.questPad = math_floor(markSize * C.QUEST_WIDTH * C.QUEST_PAD + 0.5)
-    ApplyFontTo(p.questText, db.healthFont)
+    -- Quest Progress font (m.hrstv): split off Health Text, so it starts as the player's Health Text font
+    ns.SeedFont(DB(), "healthFont", "questFont", "questFontSeeded")
+    ApplyFontTo(p.questText, db.questFont or db.healthFont)
     p.questText:SetTextColor(1, 0.82, 0)
     p.raid:SetSize(markSize, markSize)
     NP.PlaceSides(p)
@@ -2326,6 +2332,8 @@ end
 function NP.ThreatPercentOn(db)
     local mode = db.threatPercent
     if mode == "groups" then return state.inGroup and true or false end
+    -- (Ein) In a Group or with a Pet: a pet that tanks solo counts as a group
+    if mode == "groupsPet" then return (state.inGroup or Readable(UnitExists("pet"))) and true or false end
     if mode == "instances" then return state.inInstance and true or false end
     return mode and mode ~= "off" and true or false
 end
@@ -2378,8 +2386,8 @@ end
 function NP.UpdateColor(p)
     local db, unit = PDB(p), p.unit
     if not (db and unit) then return end
-    local tapped = Readable(UnitIsTapDenied(unit))
-    if tapped then
+    local tapped = UnitIsTapDenied(unit)
+    if Readable(tapped) then
         -- no threat look: not one it had before the tap, nor the last unit's on this plate
         p.threatRGB = nil
         if p.threatKey then
@@ -2420,8 +2428,12 @@ function NP.UpdateColor(p)
     r, g, b = NP.MobRGB(unit, db)
     if r then NP.BarColor(p, r, g, b) return end
     local mode = db.healthColor
-    if mode == "health" and UF and UF.HealthBarColor then
-        r, g, b = UF.HealthBarColor(unit, true, db)
+    local rpColor = mode == "class" and NP.RP.active and canaccessvalue(tapped) and NP.RPHealthColor(p)
+    if rpColor then
+        NP.BarColor(p, rpColor:GetRGB())
+        return
+    elseif mode == "health" and UF and UF.HealthBarColor then
+        r, g, b = UF.HealthBarColor(unit, true, db, true)
     elseif mode == "reaction" then
         r, g, b = ReactionRGB(unit)
     elseif mode == "off" then
@@ -3347,6 +3359,25 @@ function NP.FightFull(kind, p)
     local fighting = UnitAffectingCombat(unit)
     return canaccessvalue(fighting) and fighting == true
 end
+-- SHOW WHOLE PLATE > OUTSIDE CITIES (nell3201 12-06, off): the types picked (nameplates.outsidePlates) leave
+-- Name Only Mode while you are not resting, so a city (or an inn: IsResting, as Plater's "cities" toggles)
+-- keeps names only. PLAYER_UPDATE_RESTING lays the plates out again. Samples stay Name Only.
+function NP.OutsideList(preview)
+    local cache = SettingsFor(preview)
+    if cache then return cache.outsideTypes end
+    local db = DB()
+    return CombatTypes(db and db.outsidePlates)
+end
+function NP.OutsideFull(kind, p)
+    if kind == nil or p.sample or not NP.OutsideList()[kind] then return false end
+    return not state.resting
+end
+function NP.UpdateResting()
+    local resting = (IsResting and IsResting()) and true or false
+    if state.resting == resting then return end
+    state.resting = resting
+    if next(NP.OutsideList()) then NP.Relayout() end
+end
 -- SHOW TARGET'S PLATE (per type, off): a Name Only type shows its whole plate while it is your target, in
 -- a fight and out of it. A new target lays out the two plates it changes (NP.Relayout).
 function NP.TargetFull(kind, preview)
@@ -3364,6 +3395,7 @@ end
 function NP.ShowsFull(kind, p)
     if NP.CombatFull(kind, p.sample) then return true end
     if NP.FightFull(kind, p) then return true end
+    if NP.OutsideFull(kind, p) then return true end
     if not NP.TargetFull(kind, p.sample) then return false end
     if p.sample then return p.sampleTarget or false end
     return NP.IsTarget(p.claimUnit or p.unit)
@@ -4342,7 +4374,7 @@ function NP:OnEvent(event, unit)
         NP.ReleaseUnit(unit)
         -- (TRP3's plate text goes with the game's plate, not with a release: a plate re-claimed for the same
         -- unit (a target change, a fight, a settings change) keeps its roleplay name)
-        if NP.RP and unit then NP.RP.info[unit] = nil end
+        if NP.RP and canaccessvalue(unit) and unit then NP.RP.info[unit] = nil end
     elseif event == "PLAYER_TARGET_CHANGED" then
         QueueWorld(D.TARGET)
         if NP.AnyTargetFull() then NP.Relayout() end
@@ -4374,9 +4406,12 @@ function NP:OnEvent(event, unit)
         end
         if event == "PLAYER_REGEN_ENABLED" and state.sizePending then NP.ApplySize() end
         QueueWorld(event == "PLAYER_REGEN_ENABLED" and bor(D.ROLE, D.COLOR) or D.ROLE)
+    elseif event == "PLAYER_UPDATE_RESTING" then
+        NP.UpdateResting()
     elseif event == "PLAYER_ENTERING_WORLD" then
         NP.UpdateGroup()
         NP.UpdateRole()
+        NP.UpdateResting()
         NP.Sync()
     elseif event == "QUEST_LOG_UPDATE" or event == "UNIT_QUEST_LOG_CHANGED" then
         -- (your own quest log changed: NPC kinds with no objective of yours are read again, NP-3)
@@ -4413,6 +4448,7 @@ local GLOBAL_EVENTS = {
     "RAID_TARGET_UPDATE", "GROUP_ROSTER_UPDATE", "PLAYER_ROLES_ASSIGNED", "UPDATE_SHAPESHIFT_FORM",
     "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "PLAYER_ENTERING_WORLD", "QUEST_LOG_UPDATE", "UNIT_QUEST_LOG_CHANGED",
     "PLAYER_FOCUS_CHANGED", "SPELLS_CHANGED", "PLAYER_SOFT_ENEMY_CHANGED", "PLAYER_SOFT_FRIEND_CHANGED",
+    "PLAYER_UPDATE_RESTING",
 }
 
 --------------------------------------------------
@@ -5385,13 +5421,13 @@ function NP.RP.Module()
     if type(mod) == "table" and type(mod.RegisterCallback) == "function" then return mod end
 end
 -- TRP3 calls this for each plate it decorates: its CallbackHandler passes (event, nameplate, unitToken,
--- displayInfo). The plate is redrawn on the next frame (name and the line under it, once however many
+-- displayInfo). The plate is redrawn on the next frame (name, title and bar colour, once however many
 -- passes came, under the queue's error guard)
 function NP.RP:OnNamePlateDataUpdated(_, _, unit, info)
-    if type(unit) ~= "string" then return end
+    if not canaccessvalue(unit) or type(unit) ~= "string" then return end
     NP.RP.info[unit] = type(info) == "table" and info or nil
     local p = NP.byUnit[unit]
-    if p and p.unit == unit then NP.QueuePlate(p, D.NAME) end
+    if p and p.unit == unit then NP.QueuePlate(p, bor(D.NAME, D.COLOR)) end
 end
 function NP.RP.Stop()
     if not NP.RP.active then return end
@@ -5399,6 +5435,7 @@ function NP.RP.Stop()
     if mod and type(mod.UnregisterCallback) == "function" then pcall(mod.UnregisterCallback, NP.RP, "OnNamePlateDataUpdated") end
     NP.RP.active = false
     wipe(NP.RP.info)
+    for _, p in pairs(NP.byUnit) do NP.QueuePlate(p, bor(D.NAME, D.COLOR)) end
 end
 function NP.RP.Start()
     if NP.RP.active then return end
@@ -5413,13 +5450,23 @@ function NP.RP.Start()
                 local got, info = pcall(mod.GetUnitDisplayInfo, mod, unit)
                 if got and type(info) == "table" then NP.RP.info[unit] = info end
             end
-            NP.QueuePlate(p, D.NAME)
+            NP.QueuePlate(p, bor(D.NAME, D.COLOR))
         end
     end
 end
 local function RPInfo(p)
     if not (NP.RP.active and p and p.unit) then return nil end
     return NP.RP.info[p.unit]
+end
+function NP.RPHealthColor(p)
+    if p.nameOnly or p.hiddenPlate or p.unitHidden then return end
+    local info = RPInfo(p)
+    if not info or info.shouldHide or not info.shouldColorHealth then return end
+    local c = info.color
+    if type(c) ~= "table" or type(c.GetRGB) ~= "function" then return end
+    -- Keep the host's fallback for an unknown unit type or a disconnected player.
+    local player = UnitIsPlayer(p.unit)
+    if canaccessvalue(player) and (not player or Readable(UnitIsConnected(p.unit))) then return c end
 end
 -- the name text for this plate, or nil for the game name
 function NP.RPText(p)

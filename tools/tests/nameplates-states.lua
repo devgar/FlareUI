@@ -467,6 +467,13 @@ do
     assert(shown(true, false, false) and not shown(false, true, true) and not shown("off", true, true))
     assert(not shown("groups", false, true) and shown("groups", true, false))
     assert(not shown("instances", true, false) and shown("instances", false, true))
+    -- (Ein) In a Group or with a Pet: your pet out counts as a group
+    local exists = env.UnitExists
+    env.UnitExists = function(token) return token == "pet" or exists(token) end
+    assert(shown("groupsPet", false, false) and not shown("groups", false, false))
+    env.UnitExists = function(token) return token ~= "pet" and exists(token) end
+    assert(not shown("groupsPet", false, false) and shown("groupsPet", true, false))
+    env.UnitExists = exists
     env.IsInGroup, env.IsInInstance = group, instance
     plates.UpdateGroup()
     live.tdb = tdb
@@ -632,7 +639,7 @@ do
     assert(seen == true)
     ns.AuraPolicy, ns.AuraLook = AP, look
 end
-assert(live.threatSide == (live.levelAnchor and live.levelSide == "right" and "left" or "right"))
+assert(live.threatSide == "right", "Threat Text's side: Right by default")
 assert(live.health:GetValue() == 100 and live.textHolder:GetAlpha() == 0 and live.holder:GetAlpha() == 0.35)
 assert(live.heal:GetValue() == 8 and live.absorb:GetValue() == 12)
 
@@ -1537,17 +1544,45 @@ assert(ThreatTextRed(3) == 30 and ThreatTextRed(2) == 20 and ThreatTextRed(0) ==
 live = assert(plates.PartsFor(gamePlate))
 plates.UpdateRole()
 
--- the threat box moves to the left when the level sits on the right; with no level, it stays right
-plates.TypeSet("enemyNpc", "level", "box")
-plates.TypeSet("enemyNpc", "levelSide", "right")
-plates.Layout(live)
-assert(live.levelAnchor and live.threatSide == "left", "level right -> box left, got " .. tostring(live.threatSide))
-plates.TypeSet("enemyNpc", "level", "off")
-plates.Layout(live)
-assert(live.threatSide == "right", "no level -> box right, got " .. tostring(live.threatSide))
-plates.TypeSet("enemyNpc", "levelSide", "left")
-plates.TypeSet("enemyNpc", "level", "box")
-plates.Layout(live)
+-- Quest Progress font: once per profile it starts as the player's Health Text font, then is its own
+do
+    local health, quest, seeded = db.healthFont, db.questFont, db.questFontSeeded
+    db.healthFont, db.questFont, db.questFontSeeded = { face = "Expressway", size = 14, flags = "OUTLINE" }, { size = 9 }, nil
+    plates.Layout(live)
+    assert(db.questFontSeeded and db.questFont.size == 14 and db.questFont.face == "Expressway")
+    db.questFont.size = 20
+    plates.Layout(live)
+    assert(db.questFont.size == 20 and db.healthFont.size == 14, "Quest Progress keeps its own size")
+    db.healthFont, db.questFont, db.questFontSeeded = health, quest, seeded
+    plates.Layout(live)
+end
+-- (Malkkav 12-06) Threat Text's side is the player's pick, always further out than the level: past the
+-- level box on the same side, beside the bar with the level across or Follow Name
+do
+    local function Rel() return select(2, live.threatBox:GetPoint(1)) end
+    local function Side(level, levelSide, side)
+        plates.TypeSet("enemyNpc", "level", level)
+        plates.TypeSet("enemyNpc", "levelSide", levelSide)
+        plates.TypeSet("enemyNpc", "threatSide", side)
+        plates.Layout(live)
+    end
+    Side("box", "right", "right")
+    assert(live.threatSide == "right" and Rel() == live.levelAnchor, "both right: past the level box")
+    Side("box", "left", "left")
+    assert(live.threatSide == "left" and Rel() == live.levelAnchor and (live.threatBox:GetPoint(1)) == "RIGHT",
+        "both left: past the level box, on its left")
+    Side("box", "left", "right")
+    assert(Rel() == live.box, "the level across: beside the bar")
+    Side("name", "left", "left")
+    assert(Rel() == live.box and live.threatSide == "left", "Follow Name: beside the bar")
+    live.threatBoxShown = true
+    Side("box", "left", "left")
+    live.threatBoxShown = true
+    plates.PlaceSides(live)
+    assert(live.leftOf == live.threatBox and live.rightOf == live.box, "the threat box is the outermost on its side")
+    live.threatBoxShown = false
+    Side("box", "left", "right")
+end
 
 -- (11-23) the cast bar's own look: FlareUI Dark and FlareUI Thin by default, None for no border
 assert(plates.CastTexture({}) == "FlareUI Dark" and plates.CastTexture({ castTexture = "Custom" }) == "Custom")
@@ -2131,6 +2166,37 @@ do
     fighting = false
     assert(not plates.FightFull("enemyNpc", { unit = "nameplate1" }), "out of its fight")
     db.fightingPlates, env.UnitAffectingCombat = was, combat
+end
+
+-- (nell3201 12-06) Show Whole Plate > Outside Cities: a picked type shows its whole plate while you are
+-- not resting; resting (a city or an inn) keeps names only, and a change lays the plates out again
+do
+    local db = ns.db.profile.nameplates
+    local was, rest, relayout = db.outsidePlates, env.IsResting, plates.Relayout
+    local resting, laid = true, 0
+    env.IsResting = function() return resting end
+    plates.Relayout = function() laid = laid + 1 end
+    db.outsidePlates = "friendlyPlayer"
+    pcall(plates.Refresh, plates)
+    plates.UpdateResting()
+    assert(plates.OutsideList().friendlyPlayer, "the picked type is in the list")
+    assert(not plates.OutsideFull("friendlyPlayer", { unit = "nameplate1" }), "resting: names only")
+    resting = false
+    laid = 0
+    plates.UpdateResting()
+    assert(laid == 1, "leaving the city lays the plates out again")
+    assert(plates.OutsideFull("friendlyPlayer", { unit = "nameplate1" }), "outside: the whole plate")
+    assert(plates.ShowsFull("friendlyPlayer", { unit = "nameplate1" }), "ShowsFull reads it")
+    assert(not plates.OutsideFull("friendlyNpc", { unit = "nameplate1" }), "a type not picked")
+    assert(not plates.OutsideFull("friendlyPlayer", { unit = "nameplate1", sample = true }), "samples stay Name Only")
+    plates.UpdateResting()
+    assert(laid == 1, "no change: no layout")
+    db.outsidePlates = "none"
+    pcall(plates.Refresh, plates)
+    resting = true
+    plates.UpdateResting()
+    assert(laid == 1, "nothing picked: no layout on a change")
+    db.outsidePlates, env.IsResting, plates.Relayout = was, rest, relayout
 end
 
 -- (11-30, konoderu) Faction Icon: player plates show the faction crest where NPC plates show the elite dragon

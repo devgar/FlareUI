@@ -434,7 +434,8 @@ assert(not eb.historyCleared, "Blizzard's own list is never emptied")
 env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusGained", eb)
 assert(select(5, trade.visibleLines[1]:GetPoint()) == 32)
 env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusLost", eb)
-assert(select(5, trade.visibleLines[1]:GetPoint()) == 0)
+-- (Obliged 12-05) IM Inside: the idle box stays over its window, so the lines stay up over it
+assert(select(5, trade.visibleLines[1]:GetPoint()) == 32, "IM Inside: the lines stay up after typing")
 -- (GitHub #239) the box's offset comes back secret: no error, FlareUI's own inside spot is used
 do
     local access, getPoint = env.canaccessvalue, eb.GetPoint
@@ -445,13 +446,36 @@ do
     env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusLost", eb)
     env.canaccessvalue, eb.GetPoint = access, getPoint
 end
--- the idle IM box: hidden under the window's lines when Inside; Above or Below, Blizzard's faint
--- clickable box stays (GitHub #199), also after the box moves out
+-- the idle IM box: Blizzard's faint clickable box wherever it sits (GitHub #199); Inside, its window's lines
+-- stay up over it, so no link is under it (Obliged 12-05: the hidden box still took the clicks)
 chat.IdleIMBox(eb, db)
-assert(eb:GetAlpha() == 0 and eb:GetFrameStrata() == "BACKGROUND", "Inside: out of the links' way")
+assert(eb:GetAlpha() == chat.IM_IDLE_ALPHA and eb:GetFrameStrata() == "LOW", "Inside: Blizzard's idle box, in sight")
+-- (gerudoku / Malkkav 12-06) it follows the chat's fade: full while the window is up, gone at Faded Opacity
+do
+    local fades, vis, target = chat.Fades, ns.Visibility, trade.FlareUI_TargetAlpha
+    chat.Fades = function() return true end
+    ns.Visibility = { GetMinAlpha = function() return 20 end }
+    trade.FlareUI_TargetAlpha = 1
+    assert(chat.IdleAlpha(eb, db) == chat.IM_IDLE_ALPHA, "window up: Blizzard's idle look")
+    trade.FlareUI_TargetAlpha = 0.6
+    assert(math.abs(chat.IdleAlpha(eb, db) - chat.IM_IDLE_ALPHA / 2) < 1e-9, "half way down: half as strong")
+    trade.FlareUI_TargetAlpha = 0.2
+    assert(chat.IdleAlpha(eb, db) == 0, "resting at Faded Opacity: gone")
+    chat.Fades, ns.Visibility, trade.FlareUI_TargetAlpha = fades, vis, target
+end
+assert(select(5, trade.visibleLines[1]:GetPoint()) == 32 and eb.FlareUI_PushedFrame == trade, "Inside: the lines over it")
 db.editBoxPosition = "below"
 chat.IdleIMBox(eb, db)
 assert(eb:GetAlpha() == chat.IM_IDLE_ALPHA and eb:GetFrameStrata() == "LOW", "Below: Blizzard's idle box")
+assert(select(5, trade.visibleLines[1]:GetPoint()) == 0 and not eb.FlareUI_PushedFrame, "Below: the lines come down")
+db.editBoxPosition = "inside"
+chat.IdleIMBox(eb, db)
+cv.chatStyle = "classic"
+chat.IdleIMBox(eb, db)
+assert(select(5, trade.visibleLines[1]:GetPoint()) == 0, "Classic Style: no box at rest, the lines come down")
+cv.chatStyle = "im"
+db.editBoxPosition = "below"
+chat.IdleIMBox(eb, db)
 eb:SetAlpha(1)
 eb:Deactivate()
 assert(eb:GetAlpha() == chat.IM_IDLE_ALPHA, "the Deactivate hook reads the position too")
@@ -471,6 +495,49 @@ chat:StyleEditBox(trade, db)
 assert(select(5, eb:GetPoint(1)) == -3, "Blizzard art: as before")
 db.editBoxStyle = "modern"
 chat:StyleEditBox(trade, db)
+-- (12-05) Arrow Keys for History: on, Up / Down alone recall; off puts Blizzard's Alt mode back only after FlareUI
+-- changed it (off from the start never touches it: the box above errors on any call)
+do
+    local guard, modes = eb.SetAltArrowKeyMode, {}
+    eb.SetAltArrowKeyMode = function(_, value) modes[#modes + 1] = value end
+    db.arrowHistory = true
+    chat:StyleEditBox(trade, db)
+    assert(modes[1] == false, "on: the arrows alone go through the history")
+    -- (7.2.5 did nothing: the box is ignoreArrows) FlareUI's own key hook recalls the saved lines
+    local ctrl, lockdown = env.IsControlKeyDown, env.C_ChatInfo
+    env.IsControlKeyDown = function() return false end
+    local list = char.sentHistory
+    local newest, older = list[#list], list[#list - 1]
+    eb:SetText("half typed")
+    eb:RunScript("OnKeyDown", "UP")
+    assert(eb:GetText() == newest and eb.cursor == #newest, "Up: the newest sent line")
+    eb:RunScript("OnKeyDown", "UP")
+    assert(eb:GetText() == older, "Up again: the one before")
+    eb:RunScript("OnKeyDown", "LEFT")
+    assert(eb:GetText() == older, "other keys left alone")
+    eb:RunScript("OnKeyDown", "DOWN"); eb:RunScript("OnKeyDown", "DOWN")
+    assert(eb:GetText() == "half typed", "Down past the newest: the draft back")
+    eb:RunScript("OnKeyDown", "DOWN")
+    assert(eb:GetText() == "half typed")
+    env.C_ChatInfo = { InChatMessagingLockdown = function() return true end }
+    eb:RunScript("OnKeyDown", "UP")
+    assert(eb:GetText() == "half typed", "chat lockdown: the game refuses addon text, so nothing")
+    env.C_ChatInfo = lockdown
+    eb:RunScript("OnKeyDown", "UP")
+    eb:AddHistoryLine("/s A new line")
+    assert(not eb.FlareUI_HistoryPos, "a line sent starts the recall again")
+    chat:StyleEditBox(trade, db)   -- (hooked once)
+    db.arrowHistory = false
+    chat:StyleEditBox(trade, db)
+    assert(modes[3] == true, "off again: Blizzard's Alt+arrows come back")
+    chat:StyleEditBox(trade, db)
+    assert(#modes == 3, "off: left alone")
+    eb:SetText("x")
+    eb:RunScript("OnKeyDown", "UP")
+    assert(eb:GetText() == "x", "off: the hook stays quiet")
+    env.IsControlKeyDown = ctrl
+    eb.SetAltArrowKeyMode, db.arrowHistory = guard, nil
+end
 db.editBoxPosition = "inside"
 
 cv.chatStyle = "classic"

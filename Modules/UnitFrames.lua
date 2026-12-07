@@ -1249,6 +1249,16 @@ function UF.ValuesOnHoverSetting(get, set)
         get = function() return get() and true or false end, set = set }
 end
 
+-- Two-Line Text (#262, off): the name on a top line, the numbers under it (BarText.lua BT.TwoLines).
+-- hidden: Forever Style's plate (and the party's Raid Style), which place the name themselves
+function UF.TwoLineSetting(get, set, hidden)
+    local LEM = LibStub("FlareEditMode")
+    return { name = L["Two-Line Text"], kind = LEM.SettingType.Checkbox, default = false,
+        desc = L["Puts the name on top and the numbers under it, inside the health bar. Raise Height if it stays on one line."]
+            .. " " .. L["With it on, the name can share a slot with numbers, so both lines can be centred."],
+        get = function() return get() and true or false end, set = set, hidden = hidden }
+end
+
 UF.SLOT_KEYS = { health = "HealthText", power = "PowerText", mana = "ShiftManaText" }
 -- the slots' font strings per bar, kept on the frame (read on every health and power tick)
 UF.SLOT_FIELDS = {
@@ -1377,24 +1387,34 @@ function UF.PlaceSlots(f, bar, barFrame, mirror, plate, pad, levelInRow)
         local inset = TEXT_INSET + ((not plate and at == side.left) and (pad or 0) or 0)
         return (at == "LEFT" and inset) or (at == "RIGHT" and -inset) or 0
     end
+    -- the name: in the first slot holding a name pick, alone there (health bar, off the plate)
+    local udb = GetUnitDb(f.fuiUnit)
+    local nameSlot
+    if bar == "health" and not plate then
+        for _, slot in ipairs(BT.SLOTS) do
+            if BT.NameOf(slots[slot]) then nameSlot = slot break end
+        end
+    end
+    -- Two-Line Text: the name on a top line, the numbers under it (BT.TwoLines; nil = one line)
+    local nameY, numberY = BT.TwoLines(udb and udb.twoLineText, barFrame, f.Name, slots, texts, nameSlot)
+    if bar == "health" then f.btTwoLines = nameY and true or nil end
+    -- (#284) on one line, numbers sharing the name's slot move off it
+    if not nameY then BT.Unshare(slots, nameSlot) end
     for _, slot in ipairs(BT.SLOTS) do
         local fs, at = texts[slot], side[slot]
         fs:ClearAllPoints()
         fs:SetJustifyH(at)
         fs:SetWordWrap(false)
-        fs:SetPoint(at, barFrame, at, Inset(at), 0)
+        -- (every slot's numbers on the bottom line, the name's own slot too: the name is f.Name)
+        fs:SetPoint(at, barFrame, at, Inset(at), numberY or 0)
     end
     if bar ~= "health" then return end
     f.btPrefixSlot, f.btNameNextTo = nil, nil
     if plate then return end
+    nameY = nameY or 0
 
-    -- the name: in the first slot holding a name pick, alone there. Show Level puts the level before
-    -- it (Addon Style); a mirrored frame keeps it after the name, at the bar's end
-    local udb = GetUnitDb(f.fuiUnit)
-    local nameSlot
-    for _, slot in ipairs(BT.SLOTS) do
-        if BT.NameOf(slots[slot]) then nameSlot = slot break end
-    end
+    -- Show Level puts the level before the name (Addon Style); a mirrored frame keeps it after the
+    -- name, at the bar's end
     -- (off the plate the name slot alone decides; Show Name is the plate's name box)
     local showName = true
     local lead = levelInRow and f.Level or nil
@@ -1408,15 +1428,16 @@ function UF.PlaceSlots(f, bar, barFrame, mirror, plate, pad, levelInRow)
     -- the next text across the bar, which the name stops short of
     local other = nameSlot == "left" and "right" or "left"
     -- (with no numbers across, the other side's text: empty, or Dead / Offline there: BT.StatusSlot)
-    local nextTo = (nameSlot ~= "middle") and ((BT.HasNumbers(slots.middle) and texts.middle)
+    -- (on two lines the name has the whole top line)
+    local nextTo = (nameSlot ~= "middle" and not f.btTwoLines) and ((BT.HasNumbers(slots.middle) and texts.middle)
         or texts[other]) or nil
     piece:SetJustifyH(at == "RIGHT" and "RIGHT" or (at == "CENTER" and "CENTER" or "LEFT"))
     if at == "LEFT" then
         if lead and not after then
-            lead:SetPoint("LEFT", barFrame, "LEFT", Inset("LEFT"), 0)
+            lead:SetPoint("LEFT", barFrame, "LEFT", Inset("LEFT"), nameY)
             piece:SetPoint("LEFT", lead, "RIGHT", 3, 0)
         else
-            piece:SetPoint("LEFT", barFrame, "LEFT", Inset("LEFT"), 0)
+            piece:SetPoint("LEFT", barFrame, "LEFT", Inset("LEFT"), nameY)
             if lead then lead:SetPoint("LEFT", piece, "RIGHT", 3, 0) end
         end
         if piece == f.Name and not (lead and after) then
@@ -1424,15 +1445,15 @@ function UF.PlaceSlots(f, bar, barFrame, mirror, plate, pad, levelInRow)
                 f.Name:SetPoint("RIGHT", nextTo, "LEFT", -4, 0)
                 f.btNameNextTo = nextTo
             else
-                f.Name:SetPoint("RIGHT", barFrame, "RIGHT", -TEXT_INSET, 0)
+                f.Name:SetPoint("RIGHT", barFrame, "RIGHT", -TEXT_INSET, nameY)
             end
         end
     elseif at == "RIGHT" then
         if lead and after then
-            lead:SetPoint("RIGHT", barFrame, "RIGHT", Inset("RIGHT"), 0)
+            lead:SetPoint("RIGHT", barFrame, "RIGHT", Inset("RIGHT"), nameY)
             piece:SetPoint("RIGHT", lead, "LEFT", -3, 0)
         else
-            piece:SetPoint("RIGHT", barFrame, "RIGHT", Inset("RIGHT"), 0)
+            piece:SetPoint("RIGHT", barFrame, "RIGHT", Inset("RIGHT"), nameY)
             if lead then lead:SetPoint("RIGHT", piece, "LEFT", -3, 0) end
         end
         if piece == f.Name and not (lead and not after) then
@@ -1440,11 +1461,11 @@ function UF.PlaceSlots(f, bar, barFrame, mirror, plate, pad, levelInRow)
                 f.Name:SetPoint("LEFT", nextTo, "RIGHT", 4, 0)
                 f.btNameNextTo = nextTo
             else
-                f.Name:SetPoint("LEFT", barFrame, "LEFT", TEXT_INSET, 0)
+                f.Name:SetPoint("LEFT", barFrame, "LEFT", TEXT_INSET, nameY)
             end
         end
     else
-        piece:SetPoint("CENTER", barFrame, "CENTER", 0, 0)
+        piece:SetPoint("CENTER", barFrame, "CENTER", 0, nameY)
         if lead then
             if after then lead:SetPoint("LEFT", piece, "RIGHT", 3, 0) else lead:SetPoint("RIGHT", piece, "LEFT", -3, 0) end
         end
@@ -1501,13 +1522,17 @@ local function UpdateHealth(f, glide)
         UF.BarLookUpdate(bar, nil, false, false)
         -- (Health Colour: the sample's colour at the sample's health)
         if UnitExists(unit) and not f.fuiSample then
-            bar:SetStatusBarColor(UF.SampleHealthColor(udb, health, GetHealthColor(unit, ns.ClassColorsOn(udb))))
+            local classOn = ns.ClassColorsOn(udb)
+            local r, g, b = GetHealthColor(unit, classOn)
+            bar:SetStatusBarColor(UF.SampleHealthColor(udb, health, r, g, b, classOn and Readable(UnitIsPlayer(unit))))
         elseif unit == "pet" then
             local c = REACTION[5]
             bar:SetStatusBarColor(UF.SampleHealthColor(udb, health, c[1], c[2], c[3]))
         else
             -- no unit: yours, so Class Colours shows here too
-            bar:SetStatusBarColor(UF.SampleHealthColor(udb, health, GetHealthColor("player", ns.ClassColorsOn(udb))))
+            local classOn = ns.ClassColorsOn(udb)
+            local r, g, b = GetHealthColor("player", classOn)
+            bar:SetStatusBarColor(UF.SampleHealthColor(udb, health, r, g, b, classOn))
         end
         UF.FillSlots(f, "health", UF.SampleSource(health, 24000))
         return
@@ -1653,10 +1678,19 @@ local timerFormatter
 local function GetTimerFormatter()
     if timerFormatter ~= nil then return timerFormatter or nil end
     timerFormatter = false
-    -- one decimal
+    -- one decimal; (sojik 12-06) from a minute up minutes and seconds, "80:00" (a craft batch's whole
+    -- timer ran to "4800.0"). The m:ss rule as EllesmereUI's (EllesmereUI_AuraKit.lua): step and
+    -- rounding on the breakpoint, the components only divide.
     local ok, fmt = pcall(C_StringUtil.CreateNumericRuleFormatter)
-    if ok and fmt and pcall(fmt.SetBreakpoints, fmt, { { threshold = 0, format = "%.1f" } }) then
-        timerFormatter = fmt
+    if ok and fmt then
+        local seconds = { threshold = 0, format = "%.1f" }
+        local minutes = { threshold = 60, format = "%d:%02d", step = 1,
+            rounding = Enum.NumericRuleFormatRounding and Enum.NumericRuleFormatRounding.Down or 2,
+            components = { { div = 60 }, { mod = 60 } } }
+        if pcall(fmt.SetBreakpoints, fmt, { seconds, minutes })
+            or pcall(fmt.SetBreakpoints, fmt, { seconds }) then
+            timerFormatter = fmt
+        end
     end
     -- fallback: whole seconds
     if not timerFormatter then
@@ -4718,7 +4752,8 @@ end
 -- TINT HEALTH (saved as healthColor): the health bar's colour follows the health left.
 --   off    : the frame's own colour (class, reaction, green)
 --   low    : that colour, red under 30%
---   health : green at full, yellow at half, red when nearly dead
+--   health : green at full, yellow at half, red when nearly dead; (Malkkav 12-06) with Class Colours on,
+--            a player's class colour stands for the green (a curve per colour, as "low")
 -- Health is secret, so Lua never sees the percent: UnitHealthPercent evaluates a colour curve and
 -- hands back the colour, which goes straight to SetStatusBarColor. "low" needs a curve per base
 -- colour (step: red, then the base at 30%), cached by colour; a secret base (a chained unit's
@@ -4726,7 +4761,7 @@ end
 -- party, raid and boss tiles (their pets and targets follow) and the Resource Bars' health bar.
 -- In each frame's Behaviour section (any row not in Size or Text lands there: Core.lua
 -- ns.SplitFrameItems). Default Off.
-UF.HealthTint = { AT = 0.3, RED = { 0.85, 0.1, 0.1 }, YELLOW = { 0.95, 0.8, 0.1 }, steps = {} }
+UF.HealthTint = { AT = 0.3, RED = { 0.85, 0.1, 0.1 }, YELLOW = { 0.95, 0.8, 0.1 }, steps = {}, gradients = {} }
 function UF.HealthColorMode(db)
     local v = db and db.healthColor
     if v == "low" or v == "health" then return v end
@@ -4734,8 +4769,27 @@ function UF.HealthColorMode(db)
 end
 -- the colour must be set again on every health change (not only on a unit or setting change)
 function UF.HealthColorLive(db) return UF.HealthColorMode(db) ~= "off" end
-function UF.HealthTint.Gradient()
+-- top (optional): the full-health colour in place of the green (a class colour); nil when secret
+function UF.HealthTint.Gradient(r, g, b)
     local T = UF.HealthTint
+    if r ~= nil then
+        if not (canaccessvalue(r) and canaccessvalue(g) and canaccessvalue(b)) then return nil end
+        local key = string.format("%.3f:%.3f:%.3f", r, g, b)
+        local curve = T.gradients[key]
+        if curve == nil then
+            curve = false
+            local ok, made = pcall(C_CurveUtil.CreateColorCurve)
+            if ok and made then
+                pcall(made.SetType, made, Enum.LuaCurveType.Linear)
+                made:AddPoint(0, CreateColor(T.RED[1], T.RED[2], T.RED[3], 1))
+                made:AddPoint(0.5, CreateColor(T.YELLOW[1], T.YELLOW[2], T.YELLOW[3], 1))
+                made:AddPoint(1, CreateColor(r, g, b, 1))
+                curve = made
+            end
+            T.gradients[key] = curve
+        end
+        return curve or nil
+    end
     if T.gradient == nil then
         T.gradient = false
         local ok, curve = pcall(C_CurveUtil.CreateColorCurve)
@@ -4772,27 +4826,35 @@ function UF.HealthTint.CurveRGB(unit, curve)
     local color = UnitHealthPercent(unit, true, curve)
     return color:GetRGB()
 end
--- The health bar's colour with the frame's Health Colour (db: the frame's settings)
-function UF.HealthBarColor(unit, classOn, db)
+-- The health bar's colour with the frame's Health Colour (db: the frame's settings). plain: By Health
+-- always from green (the nameplates' own Health colour mode, which isn't Class Colours)
+function UF.HealthBarColor(unit, classOn, db, plain)
     local mode = UF.HealthColorMode(db)
     local r, g, b = GetHealthColor(unit, classOn)
     if mode == "off" or not (C_CurveUtil and C_CurveUtil.CreateColorCurve and UnitHealthPercent) then return r, g, b end
     if not UnitIsConnected(unit) or UnitIsTapDenied(unit) then return r, g, b end
     local curve
-    if mode == "health" then curve = UF.HealthTint.Gradient() else curve = UF.HealthTint.Step(r, g, b) end
+    if mode == "health" and classOn and not plain and Readable(UnitIsPlayer(unit)) then
+        curve = UF.HealthTint.Gradient(r, g, b)   -- (a secret class colour: nil, so it keeps its own colour)
+    elseif mode == "health" then
+        curve = UF.HealthTint.Gradient()
+    else
+        curve = UF.HealthTint.Step(r, g, b)
+    end
     if not curve then return r, g, b end
     local ok, cr, cg, cb = pcall(UF.HealthTint.CurveRGB, unit, curve)
     if ok then return cr, cg, cb end   -- (never test cr itself: a secret number cannot be tested)
     return r, g, b
 end
--- Edit Mode samples: the same colours from the sample's plain health (0..1) and base colour
-function UF.SampleHealthColor(db, health, r, g, b)
+-- Edit Mode samples: the same colours from the sample's plain health (0..1) and base colour.
+-- classTop: the base is a player's class colour with Class Colours on (By Health starts from it)
+function UF.SampleHealthColor(db, health, r, g, b, classTop)
     local T, mode = UF.HealthTint, UF.HealthColorMode(db)
     if mode == "low" then
         if health < T.AT then return T.RED[1], T.RED[2], T.RED[3] end
         return r, g, b
     elseif mode == "health" then
-        local green = ns.HEALTH_GREEN
+        local green = classTop and { r, g, b } or ns.HEALTH_GREEN
         local from, to, t
         if health < 0.5 then from, to, t = T.RED, T.YELLOW, health / 0.5 else from, to, t = T.YELLOW, green, (health - 0.5) / 0.5 end
         return from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t, from[3] + (to[3] - from[3]) * t
@@ -4807,7 +4869,7 @@ function UF.HealthColorSetting(get, set)
             { text = L["By Health"], value = "health", isRadio = true },
         },
         get = function() return UF.HealthColorMode({ healthColor = get() }) end, set = set,
-        desc = L["The health bar's colour follows the health left:\n* On Low Health: red under 30%\n* By Health: green at full, yellow at half, red when nearly dead. Takes over from Class Colours.\nOffline and tapped units stay grey."] }
+        desc = L["The health bar's colour follows the health left:\n* On Low Health: red under 30%\n* By Health: green at full, yellow at half, red when nearly dead. With Class Colours on, players start from their class colour.\nOffline and tapped units stay grey."] }
 end
 
 -- SMOOTH ANIMATED BARS SUPPORT. Smooth Animated Bars (SAB, MIT, its own
@@ -6998,6 +7060,8 @@ local function BuildSettings(unit)
     -- (no Show Name: Forever Style's name box always shows the name, as Blizzard's)
     settings[#settings + 1] = { name = L["Show Level"], kind = LEM.SettingType.Checkbox, default = defaults.showLevel ~= false, get = get("showLevel"), set = set("showLevel") }
     settings[#settings + 1] = UF.ValuesOnHoverSetting(get("valuesOnHover"), set("valuesOnHover"))
+    -- (#262) FlareUI and Modern styles: Forever Style's plate has its own name box
+    settings[#settings + 1] = UF.TwoLineSetting(get("twoLineText"), set("twoLineText"), onPlate)
     settings[#settings + 1] = (function()
         local ret = { name = L["Level Disc Scale"], kind = LEM.SettingType.Slider, default = 100, minValue = 50, maxValue = 100, valueStep = 5,
           formatter = function(value) return value end,   -- plain: "100%" clips the value box
@@ -7143,10 +7207,14 @@ local function BuildSettings(unit)
             desc = L["In a fight, the border and portrait pulse red. With aggro, the threat colour shows instead."],
             get = function() return UF.GlowOn(unit, "combatGlow") end, set = set("combatGlow") }
     end
-    -- (Av) Forever Style: your own name box in your class colour, as the target's and party's (off)
-    if unit == "player" then
+    -- (Av) Forever Style: your own name box in your class colour, as the target's and party's (off).
+    -- (Av 12-06) target, focus and their targets: a player's name box in the class colour even with Class
+    -- Colours off, so Tint Health can start the bar from green (off: the name box follows Class Colours)
+    if unit == "player" or unit == "target" or unit == "focus" or unit == "targettarget" or unit == "focustarget" then
         lookItems[#lookItems + 1] = { name = L["Class Colour Name Box"], kind = LEM.SettingType.Checkbox, default = false,
-            desc = L["Your name box in your class colour, as on the target and party frames. In a fight, Combat Glow's red shows instead."],
+            desc = unit == "player"
+                and L["Your name box in your class colour, as on the target and party frames. In a fight, Combat Glow's red shows instead."]
+                or L["Shows a player's name box in their class colour, even with Class Colours off."],
             hidden = function() return not onPlate() end,
             get = function() local u = GetUnitDb(unit); return u and u.nameBoxClass or false end, set = set("nameBoxClass") }
     end
@@ -7457,7 +7525,7 @@ UF.Kit = {
     -- Background Opacity's bar background and its Edit Mode slider
     Border = function(name) return ns.UFRing and ns.UFRing.Border(name) or name end,
     NoBorderOptions = function() return ns.UFRing and ns.UFRing.PlateOn() or false end,
-    BAR_BG_OPACITY = UF.BAR_BG_OPACITY, SetBarBackground = UF.SetBarBackground, BgOpacitySetting = UF.BgOpacitySetting, PlatePowerSetting = UF.PlatePowerSetting, SmoothBarsSetting = UF.SmoothBarsSetting, BarEdgeGlowSetting = UF.BarEdgeGlowSetting, DamageTrailSetting = UF.DamageTrailSetting, DamageTrailOn = UF.DamageTrailOn, HideBuffsSetting = UF.HideBuffsSetting, HideDebuffsSetting = UF.HideDebuffsSetting, ClassColorSetting = UF.ClassColorSetting, ValuesOnHover = UF.ValuesOnHover, ValuesOnHoverSetting = UF.ValuesOnHoverSetting,
+    BAR_BG_OPACITY = UF.BAR_BG_OPACITY, SetBarBackground = UF.SetBarBackground, BgOpacitySetting = UF.BgOpacitySetting, PlatePowerSetting = UF.PlatePowerSetting, SmoothBarsSetting = UF.SmoothBarsSetting, BarEdgeGlowSetting = UF.BarEdgeGlowSetting, DamageTrailSetting = UF.DamageTrailSetting, DamageTrailOn = UF.DamageTrailOn, HideBuffsSetting = UF.HideBuffsSetting, HideDebuffsSetting = UF.HideDebuffsSetting, ClassColorSetting = UF.ClassColorSetting, ValuesOnHover = UF.ValuesOnHover, ValuesOnHoverSetting = UF.ValuesOnHoverSetting, TwoLineSetting = UF.TwoLineSetting,
     HealthColorSetting = UF.HealthColorSetting, HealthBarColor = UF.HealthBarColor, HealthColorLive = UF.HealthColorLive, HealthColorMode = UF.HealthColorMode, SampleHealthColor = UF.SampleHealthColor,
     INSET = INSET, BG_OPACITY = BG_OPACITY, BACKDROP_FILE = BACKDROP_FILE,
     SEPARATOR_TEXTURE = SEPARATOR_TEXTURE, SEPARATOR_HEIGHT = SEPARATOR_HEIGHT, TEXT_INSET = TEXT_INSET,

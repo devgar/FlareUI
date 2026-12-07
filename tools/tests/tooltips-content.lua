@@ -146,6 +146,27 @@ assert(tooltips.Mouseover("world"), "the setting itself still reads on")
 ui.combat = false
 env.GameTooltip_SetDefaultAnchor(tip, world)
 assert(tip.anchorType and tip.anchorType[1] == "ANCHOR_CURSOR_RIGHT", "out of combat: at the cursor again")
+-- (Kelsim 12-05) the mouse leaves a world unit with the tooltip at the cursor: hidden at once, not
+-- faded out over 1-2 s on the pointer
+local underMouse
+env.C_TooltipInfo = { GetWorldCursor = function() return underMouse end }
+local function worldCursor() tooltips.worldWatch:RunScript("OnEvent", "WORLD_CURSOR_TOOLTIP_UPDATE", 1) end
+assert(tooltips.worldWatch:IsEventRegistered("WORLD_CURSOR_TOOLTIP_UPDATE"))
+tip:Show()
+underMouse = { type = 2 }
+worldCursor()
+assert(tip:IsShown(), "still something under the mouse (or a soft target): the tooltip stays")
+underMouse = nil
+worldCursor()
+assert(not tip:IsShown(), "nothing left under the mouse: hidden at once")
+-- in Blizzard's spot (here: in a fight with Out of Combat) the fade stays Blizzard's
+ui.combat = true
+env.GameTooltip_SetDefaultAnchor(tip, world)
+tip:Show()
+worldCursor()
+assert(tip:IsShown(), "not at the cursor: Blizzard's own fade, untouched")
+tip:Hide()
+ui.combat = false
 db.mouseoverOutOfCombat = nil
 ui.world = false
 db.corner = "BOTTOMRIGHT"
@@ -196,6 +217,22 @@ db.healthBarPlace = "below"
 tooltips:Refresh()
 healthWatch:RunScript("OnUpdate", 0.1)
 assert(bar:GetPoint() == "TOPLEFT" and select(2, tip:GetPadding()) == 0)
+-- (axlfuy 12-04) Health Numbers: "cur / max" on a taller bar; no readable unit token, no text
+do
+    local token = "mouseover"
+    env.UnitTokenFromGUID = function() return token end
+    env.UnitHealth, env.UnitHealthMax = function() return 307 end, function() return 385 end
+    assert(not bar.fuiText:IsShown() or bar.fuiText:GetText() == "" or bar.fuiText:GetText() == nil)
+    db.healthBarNumbers = true
+    healthWatch:RunScript("OnUpdate", 0.1)
+    assert(bar.fuiText:IsShown() and bar.fuiText:GetText() == "307 / 385" and bar:GetHeight() == 12)
+    token = secret
+    healthWatch:RunScript("OnUpdate", 0.1)
+    assert(not bar.fuiText:IsShown(), "a hidden unit token shows no numbers")
+    db.healthBarNumbers = false
+    healthWatch:RunScript("OnUpdate", 0.1)
+    assert(not bar.fuiText:IsShown() and bar:GetHeight() == 8)
+end
 db.hideHealthBar = true
 healthWatch:RunScript("OnUpdate", 0.1)
 assert(not bar:IsShown())
@@ -225,6 +262,9 @@ tip.GetWidth = function(self) widthReads = widthReads + 1 return getWidth(self) 
 callbacks[kinds.Item](tip, { id = 128, lines = {} })
 assert(shows == 0, "a post-call never shows the tooltip itself")
 assert(widthReads == 0, "an item post-call never reads the width")
+-- (12-05) nor does the OnShow hook, nor the spell post-call: the jump went on through those reads
+tip:RunScript("OnShow")
+assert(widthReads == 0, "OnShow never reads the width")
 tip.Show, tip.GetWidth = show, getWidth
 assert(tip.lines[1] == "Item Level 42" and tip.lines[2] == " Item ID 128")
 assert(tip.NineSlice.borderColor[1] == 0.8 * 0.85)

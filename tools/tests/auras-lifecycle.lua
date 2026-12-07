@@ -85,12 +85,55 @@ assert(anchors[debuffs.privateAnchors[4].anchorID].auraIndex == 4)
 
 local function auraButton(holder)
     local frame = env.CreateFrame("Frame", nil, holder.container)
+    -- Forever refuses scripts on Blizzard's aura buttons (7.2.5: "blocked by secret aspects")
+    frame.HookScript = function() error("Cannot assign script handler (blocked by secret aspects)") end
+    frame.SetScript = frame.HookScript
     holder.container.groups[holder.groupKey].opts.initializeFrame(frame)
     return frame
 end
 local buff, debuff = auraButton(buffs), auraButton(debuffs)
 assert(buff.auraIcon == buff.FlareUI_Icon and buff.auraCooldown == buff.FlareUI_Cooldown)
 assert(buff.arrival and buff.cancelClick == "RightButtonUp" and not debuff.cancelClick)
+-- (#278) an aura re-applied (gone and back within half a second) skips Arrival Animation; a new one plays it.
+-- Told by the player's UNIT_AURA removals, either order (the icon may show before the event reaches us)
+do
+    local arrive = buff.FlareUI_Arrive
+    ui.time = 200
+    ui:emit("UNIT_AURA", "player", { removedAuraInstanceIDs = { 7 } })
+    ui.time = 200.2
+    arrive:Play(); arrive:RunScript("OnPlay")
+    assert(not arrive:IsPlaying(), "a re-applied aura should not replay Arrival Animation")
+    ui.time = 201
+    arrive:Play(); arrive:RunScript("OnPlay")
+    assert(arrive:IsPlaying(), "a new aura should play Arrival Animation")
+    ui:emit("UNIT_AURA", "player", { addedAuras = { {} } })
+    assert(arrive:IsPlaying(), "an aura arriving without one going should keep its animation")
+    ui:emit("UNIT_AURA", "player", { removedAuraInstanceIDs = { 8 } })
+    assert(not arrive:IsPlaying(), "the removal arriving after the icon showed should stop it too")
+    ui.time = 203
+    arrive:Play(); arrive:RunScript("OnPlay")
+    ui:emit("UNIT_AURA", "player", nil)
+    assert(arrive:IsPlaying())
+    arrive:Stop()
+    ui.time = nil
+end
+-- (#278, 7.2.6) Blizzard's container redraws after the event: the animation comes off every button when an
+-- aura goes, and goes back once only the last removal's timer is left
+do
+    local arrive = buff.FlareUI_Arrive
+    ui.timers = {}
+    ui:emit("UNIT_AURA", "player", { removedAuraInstanceIDs = { 9 } })
+    assert(buff.arrival == nil, "an aura going should take Arrival Animation off until the redraw")
+    ui:emit("UNIT_AURA", "player", { removedAuraInstanceIDs = { 10 } })
+    assert(#ui.timers == 2)
+    ui.timers[1].callback()
+    assert(buff.arrival == nil, "an older timer should leave it off while another aura just went")
+    local late = auraButton(buffs)
+    assert(late.arrival == nil, "a button set up meanwhile should wait for the timer too")
+    ui.timers[2].callback()
+    assert(buff.arrival == arrive and late.arrival == late.FlareUI_Arrive, "the last timer should put it back")
+    ui.timers = {}
+end
 do
     local options = debuff.dispelTextures[debuff.FlareUI_DispelIcon]
     local assets = options.customDispelAssetMap

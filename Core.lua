@@ -205,10 +205,8 @@ end
 -- TRP3's "Customize Names" nameplate setting at Original Name: the player wants game names
 function ns.RP.Wanted()
     local settings = _G.TRP3_NamePlatesSettings
-    local config = _G.TRP3_API and _G.TRP3_API.configuration
-    if not (settings and settings.CustomizeNames and config and config.getValue) then return true end
-    local ok, value = pcall(config.getValue, settings.CustomizeNames)
-    return not (ok and value == "OriginalName")
+    local modes = _G.TRP3_NamePlateUnitNameDisplayMode
+    return not (settings and modes and modes.OriginalName and settings.CustomizeNames == modes.OriginalName)
 end
 -- the roleplay name for this pick (full: false first, true full, "lastname" last), or nil
 function ns.RP.Name(unit, full)
@@ -587,6 +585,7 @@ local defaults = {
 
             -- Edit Box (fixed look: black background + tooltip border tinted ns.BORDER_COLOR)
             editBoxOpacity = 1.0,
+            arrowHistory = false,        -- Arrow Keys for History: Up / Down alone recall sent lines (Chat.ApplyArrowHistory)
             editBoxPosition = "inside",  -- inside | below | above the chat window
             editBoxStyle = "modern",     -- Edit Box Style: modern | flareui (Blizzard's own art); Edit Box Border: editBoxBorder, unset reads the chat's (Chat.lua Chat.EditBoxBorder)
 
@@ -688,6 +687,7 @@ local defaults = {
             threatPullLine = true,      -- Threat tab: a line on the bars where you would pull the mob
             threatPullFlash = true,     -- Threat tab: your bar flashes as you near that line
             threatPullSound = false,    -- Pull Warning Sound: once as Pull Warning starts
+            threatPullSoundKit = "raidwarning",   -- which: raidwarning | bosswhisper | readycheck | alarm
             threatTankLead = true,      -- Threat tab: the tank's percent is its threat against second place (125%), not 100%
             threatValueDisplay = "percent", -- Threat tab: "both" / "percent" / "value"
             threatWindow = false,       -- Separate Window: threat in its own window, no Threat tab
@@ -1001,6 +1001,7 @@ local defaults = {
             borderByQuality = true,
             hideHealthBar = true,
             healthBarPlace = "below",   -- Health Bar: "below" the tooltip or "inside" it
+            healthBarNumbers = false,   -- Health Bar > Health Numbers: "385 / 385" on the bar
             -- fonts: Blizzard's tooltip fonts (GameTooltipHeaderText / GameTooltipText), shadow on
             titleFont   = { face = "__global", size = 14, flags = "NONE", enableShadow = true, shadowX = 1, shadowY = -1 },
             contentFont = { face = "__global", size = 12, flags = "NONE", enableShadow = true, shadowX = 1, shadowY = -1 },
@@ -1129,7 +1130,9 @@ local defaults = {
             friendlyInCombat = false,   -- Show Friendly Plates > In Combat
             combatPlates = "friendlyPlayer", -- Show Whole Plate > When You Fight (Name Only Mode): types that leave Name Only in your fights
             fightingPlates = "friendlyPlayer", -- Show Whole Plate > When It Fights: types that leave Name Only while the unit itself fights
+            outsidePlates = "none",     -- Show Whole Plate > Outside Cities: types that leave Name Only while you are not resting (12-06, off)
             threatPercent = false,      -- Threat Percentage (false | "groups" | "instances" | true): your threat % in the bar's middle, coloured as the unit frames' Threat Text
+            threatSide = "right",       -- Threat Text's side (left | right): outside the level box or disc on its side
             peacefulNames = true,       -- Name Only While Unattackable: enemy NPCs you can't attack show only their name
             enemyPlayers = true, enemyNpcs = true,   -- Enemy Types: FlareUI's plates for enemy players / NPCs
             kickReady = false,          -- Kick Ready: interruptible casts in their own colour while your interrupt is ready
@@ -1179,6 +1182,8 @@ local defaults = {
             nameOnlyFont = { face = "__global", size = 11, flags = "OUTLINE", enableShadow = false, shadowX = 1, shadowY = -1 },   -- Name Only plates
             healthFont = { face = "__global", size = 9, flags = "OUTLINE", enableShadow = false, shadowX = 1, shadowY = -1 },
             levelFont = { face = "__global", size = 10, flags = "OUTLINE", enableShadow = false, shadowX = 1, shadowY = -1 },
+            -- Quest Progress ("3/8" by the quest mark); starts as a copy of Health Text (ns.SeedFont)
+            questFont = { face = "__global", size = 9, flags = "OUTLINE", enableShadow = false, shadowX = 1, shadowY = -1 },
             castFont = { face = "__global", size = 9, flags = "NONE", enableShadow = true, shadowX = 1, shadowY = -1 },
             -- Crowd Control and Defensives: their timers and stacks (size 0: Auto, by the icon's size)
             ccFont = { face = "__global", size = 0, flags = "OUTLINE", enableShadow = true, shadowX = 1, shadowY = -1 },
@@ -1204,6 +1209,7 @@ local defaults = {
             lootFeedAlign = "center",   -- Alignment: left | center (the default) | right (icon on the right, text before it)
             lootFeedSkills = true,      -- skill-ups too ("Mining 76")
             lootFeedOwned = true,       -- how many you own, on each item icon
+            lootFeedTime = 3,           -- Line Time: seconds a line takes to rise through the feed (3 = the old speed)
             lootFeedFont = { face = "__global", size = 14, flags = "OUTLINE", enableShadow = false, shadowX = 1, shadowY = -1 },
             zoneTextFont = { face = "" },  -- Zone Text font (ZoneText.lua): "" keeps Blizzard's; face only
             -- Bags & Looting (its own module, Settings/Pages/BagsLooting.lua): its switch
@@ -2974,7 +2980,7 @@ do
         -- first of their sections' switches: Range Check (Look) and Show Level (Frame)
         -- the resource bars' two texts right under the sliders, before Range Check
         "Bar Text", "Show Timer",
-        "Range Check", "Show Name", "Show Level", "Show Combat Text", "Threat Text", "Values on Mouseover",
+        "Range Check", "Show Name", "Show Level", "Show Combat Text", "Threat Text", "Values on Mouseover", "Two-Line Text",
         "Sort by Role", "Show Player", "Show When Solo", "Show Player Frame in a Party", "Group Numbers", "Main Tank Frames", "Show Player Frame in a Raid", "Show Target Markers",
         "Combo Points@switch", "Flip Portrait", "Mirror Bars", "Portrait@switch", "Only Mana Power Bars",
         "Five-Second Rule", "GCD Spark", "Mana on Shapeshift", "Stand-Still Zone", "Queued Attack Colour", "Waiting State",
@@ -3243,7 +3249,7 @@ do
         -- the frame's look picks: first in its Look section (ns.EditSections takes them there)
         look = { "Portrait", "Flip Portrait", "Mirror Bars", "Combo Points" },
         text = { "Health Text", "Power Text", "Druid Mana Text", "Name Above Frames", "Text", "Show Name", "Show Level", "Show Combat Text",
-                 "Threat Text", "Bar Text", "Show Timer", "Show Icon", "Level Disc Scale", "Values on Mouseover" },
+                 "Threat Text", "Bar Text", "Show Timer", "Show Icon", "Level Disc Scale", "Values on Mouseover", "Two-Line Text" },
     }
     -- the section titles reach ns.L as variables (EditSections): listed here for the phrase list
     -- (tools/enus.js reads L["..."] literals)
@@ -3350,10 +3356,12 @@ do
         if spec and spec.keep then
             local rest, kept = C.SplitKeep(value, spec)
             if spec.keep[choice] then
-                local on = not C.Has(value, choice)
+                -- (kept ticks with a rival are a radio pair: Nameplates' Threat Text Left / Right)
+                local rival = spec.rivals and spec.rivals[choice]
+                local on = rival and true or not C.Has(value, choice)
                 local list = { rest }
                 for token in pairs(spec.keep) do
-                    if (token == choice and on) or (token ~= choice and C.Has(value, token)) then list[#list + 1] = token end
+                    if (token == choice and on) or (token ~= choice and token ~= rival and C.Has(value, token)) then list[#list + 1] = token end
                 end
                 return table.concat(list, ",")
             end

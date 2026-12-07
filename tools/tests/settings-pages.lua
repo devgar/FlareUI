@@ -160,6 +160,7 @@ set("bl.lootFeed", "round")
 assert(row("bl.lootFeed"):Get() == "round" and not row("bl.lootFeedQuality"):IsDisabled())
 set("bl.lootFeed", "off")
 assert(row("bl.lootFeedQuality"):IsDisabled() and setting("tweaks.lootFeedIcons") == "round")
+assert(row("bl.lootFeedTime"):IsDisabled(), "Line Time greys with the feed off")
 
 assert(row("qol.cameraMaxZoom"):Get() == 1.9)
 set("qol.cameraMaxZoom", 2.4)
@@ -212,6 +213,15 @@ assert(setting("tooltips.showItemID") and setting("tooltips.showSpellID"))
 set("tt.healthBar", "inside")
 set("tt.healthBar", "off")
 assert(row("tt.healthBar"):Get() == "off" and setting("tooltips.healthBarPlace") == "inside")
+-- (12-04) Health Numbers: a tick under the line; alone it turns the bar on, Below
+set("tt.healthBar", "numbers")
+assert(row("tt.healthBar"):Get() == "below,numbers" and setting("tooltips.hideHealthBar") == false)
+set("tt.healthBar", "inside,numbers")
+assert(row("tt.healthBar"):Get() == "inside,numbers" and setting("tooltips.healthBarNumbers") == true)
+set("tt.healthBar", "inside")
+assert(row("tt.healthBar"):Get() == "inside" and setting("tooltips.healthBarNumbers") == false)
+set("tt.healthBar", "off")
+assert(row("tt.healthBar"):Get() == "off")
 ui.gamepad = true
 assert(row("tt.mouseover"):IsDisabled() and row("au.shape"):IsDisabled())
 ui.gamepad = false
@@ -357,6 +367,18 @@ do
     assert(setting("tooltips.showGuild") == false and row("tt.guild"):Get() == "off")
     set("dm.pullWarning", "sound")
     assert(setting("damagemeter.threatPullFlash") == false and setting("damagemeter.threatPullSound") == true)
+    -- (12-06) Pull Warning Sound: Raid Warning as before, greyed until Sound is ticked
+    assert((row("dm.pullSound"):Get() or "raidwarning") == "raidwarning" and not row("dm.pullSound"):IsDisabled())
+    set("dm.pullSound", "bosswhisper")
+    assert(setting("damagemeter.threatPullSoundKit") == "bosswhisper")
+    set("dm.pullWarning", "flash")
+    assert(row("dm.pullSound"):IsDisabled(), "no Sound ticked: greyed")
+    set("dm.pullSound", "raidwarning")
+    -- (Prisma 12-06) Whisper Sound: three more between Whisper and Raid Warning, each with a sound
+    for _, v in ipairs({ "ping", "toast", "invite" }) do
+        assert(ns.Chat == nil or ns.Chat.WHISPER_SOUNDS == nil or ns.Chat.WHISPER_SOUNDS[v], v)
+        assert(S.ALERT_SOUNDS[v], "previewed: " .. v)
+    end
     set("dm.autoReset", "group")
     assert(setting("damagemeter.resetOnInstance") == false and setting("damagemeter.resetOnGroupLeave") == true)
     set("ch.names", "npc,level")
