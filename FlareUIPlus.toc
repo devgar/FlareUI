@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: FlareUI Plus
+## Notes: Extras for FlareUI: a stand-alone target portrait with combo points.
+## Version: 0.1.0
+## Category: User Interface
+## SavedVariables: FlareUIPlusDB
+## OptionalDeps: FlareUI, FlareUIDev
+
+Core.lua
+Modules\TargetPortrait.lua
