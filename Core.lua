@@ -65,8 +65,11 @@ end)
 
 -- /fup <module> <what>   e.g. /fup portrait size 72
 _G.SLASH_FLAREUIPLUS1 = "/fup"
-_G.SlashCmdList = _G.SlashCmdList or {}
-_G.SlashCmdList["FLAREUIPLUS"] = function(message)
+-- Only a key of our own in SlashCmdList: never assign the global itself (not even "SlashCmdList =
+-- SlashCmdList or {}"). That write taints the variable, the secure macro code reads it to run /tm and
+-- /target, and the game then blocks those protected calls and blames this addon (ADDON_ACTION_FORBIDDEN,
+-- seen with Polestar's mark buttons).
+SlashCmdList["FLAREUIPLUS"] = function(message)
     local name, rest = (message or ""):match("^%s*(%S*)%s*(.-)%s*$")
     local module = ns.modules[name or ""]
     if module and module.Slash then

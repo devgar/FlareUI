@@ -357,4 +357,29 @@ do
     assert(printed[#printed]:find("/fup portrait"), "unknown module: where to look")
 end
 
+--------------------------------------------------
+-- 10. No write to a global of the game's: assigning SlashCmdList (even "SlashCmdList = SlashCmdList or
+-- {}", the same table) taints it, and the secure macros that read it (/tm, /target) are then blocked
+-- and blamed on this addon (ADDON_ACTION_FORBIDDEN with Polestar's mark buttons)
+--------------------------------------------------
+do
+    boot()
+    local GAME = { SlashCmdList = true, UIParent = true, CreateFrame = true, LibStub = true, print = true }
+    local written = {}
+    -- Core.lua loaded again, with every global write (through _G too) seen on the way to the real one
+    local env = {}
+    setmetatable(env, {
+        __index = function(_, key) if key == "_G" then return env end return _G[key] end,
+        __newindex = function(_, key, value) written[key] = true; _G[key] = value end,
+    })
+    local slash = _G.SlashCmdList
+    local chunk = assert(loadfile("Core.lua"))
+    setfenv(chunk, env)
+    chunk("FlareUIPlus", {})
+    for key in pairs(written) do
+        assert(not GAME[key], "Core.lua assigns the game's global " .. key)
+    end
+    assert(_G.SlashCmdList == slash and type(slash.FLAREUIPLUS) == "function", "/fup is a key of its own in the game's table")
+end
+
 realPrint("PASS: target portrait loads, follows the target, draws combo points, survives secret values and Edit Mode")
