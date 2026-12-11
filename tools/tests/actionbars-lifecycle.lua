@@ -14,6 +14,7 @@ local ns = {
     L = setmetatable({}, { __index = function(_, key) return key end }),
     db = { profile = { actionbars = db, fcm = fcm, tweaks = { enabled = true } }, global = {} },
     BORDER_COLOR = { r = 0.6, g = 0.5, b = 0.3, a = 1 },
+    PALETTE = { bronze4 = { 0.80, 0.60, 0.34 } },
     SetFont = function(widget, ...) widget:SetFont(...) end,
     GetFontPath = function(face) return "Fonts/" .. face end,
     ApplyShadow = noop,
@@ -53,7 +54,8 @@ env.C_CVar = {
     SetCVar = function(name, value) assert(name == "AutoPushSpellToActionBar"); cvar = value end,
 }
 env.C_AddOns.IsAddOnLoaded = function() return false end
-env.EventUtil = { ContinueOnAddOnLoaded = noop }
+local addonLoaded = {}
+env.EventUtil = { ContinueOnAddOnLoaded = function(name, callback) addonLoaded[name] = callback end }
 env.canaccessvalue = function() return true end
 env.UnitClass = function() return "Warrior", "WARRIOR" end
 env.UnitFactionGroup = function() return "Alliance" end
@@ -101,6 +103,7 @@ function Widget:GetDrawLayer() return self.layer or "BACKGROUND" end
 function Widget:SetDrawLayer(layer) self.layer = layer end
 function Widget:SetVertexColor(...) self.color = { ... } end
 function Widget:SetDesaturation(amount) self.desaturation = amount end
+function Widget:SetDesaturated(on) self.desaturated = on end
 function Widget:SetLooping(value) self.looping = value end
 function Widget:SetSmoothing(value) self.smoothing = value end
 function Widget:SetFrameRef(key, frame) self.refs = self.refs or {}; self.refs[key] = frame end
@@ -197,7 +200,30 @@ assert(a:GetScale() == 1.2 and a.FlareUI_Border:IsShown() and a.FlareUI_Countdow
 assert(a.HotKey:GetText() == "SN+" and b.HotKey:GetText() == "M5")
 assert(a.FlareUI_Active:IsShown() and a.FlareUI_Active.pulse:IsPlaying() and not a:IsMouseEnabled())
 assert(b.FlareUI_EquipGlow:IsShown() and not a.FlareUI_EquipGlow)
--- (11-29) the gryphons draw over the keybind text (level 500), the page number over them
+-- Skin Action Bars on bar 1 with its bar art: the bronze frame stays (the bar's frame is drawn round it)
+a.bar, main.hideBarArt = main, false
+a:UpdateButtonArt()
+assert(not a.FlareUI_Bordered and not a.FlareUI_Border:IsShown() and a.NormalTexture:GetAlpha() == 1, "bronze kept")
+assert(a:GetScale() == 1, "and 100% scale, so the buttons fit the bar's frame")
+main.hideBarArt = true
+a:UpdateButtonArt()
+assert(a.FlareUI_Bordered and a.FlareUI_Border:IsShown() and a.NormalTexture:GetAlpha() == 0, "Hide Bar Art: the border again")
+assert(a:GetScale() == 1.2, "and Button Scale again")
+assert(bars.KeepsBronze({ bar = { hideBarArt = false, def = { main = true } } }), "FlareUI's own bar 1 too")
+assert(bars.KeepsBronze({ bar = { hideBarArt = false, def = { main = false } } }), "(12-07) any own bar with its art")
+assert(not bars.KeepsBronze({ bar = { hideBarArt = true, def = {} } }) and not bars.KeepsBronze({}))
+-- an own bar's button takes its bar's Button Scale (Edit Mode), 100% while the bar's art shows
+local saved = ns.OwnBars
+ns.OwnBars = { ButtonScale = function(def) return def.pct end }
+a.bar = { hideBarArt = true, def = { pct = 90 } }
+bars.FitButtonScale(a)
+assert(math.abs(a:GetScale() - 0.9) < 1e-6)
+a.bar.hideBarArt = false
+bars.FitButtonScale(a)
+assert(a:GetScale() == 1)
+ns.OwnBars = saved
+a.bar = nil
+-- the gryphons draw over the keybind text (level 500), the page number over them
 assert(caps:GetFrameLevel() == 501 and pageNumber:GetFrameLevel() == 502)
 assert(db.noStancePaging and db.autoPagingBar == nil)
 local pager = ui:find(function(frame) return frame.template == "SecureHandlerStateTemplate" end)
@@ -218,8 +244,69 @@ assert(a.FlareUI_ColorState == "range" and a.icon.desaturation == 1)
 slot[1].usable, slot[1].noMana = false, true
 a:UpdateUsable()
 assert(a.FlareUI_ColorState == "mana")
+-- Button Backdrop Art: only the backdrop, on every button; the frame is the bar's (Bar Frame Art)
+b:SetNormalAtlas("UI-HUD-ActionBar-IconFrame-AddRow")
+b.NormalTexture:SetSize(51, 51)
+b.SlotArt:Hide(); b.SlotBackground:Show()
+b:UpdateButtonArt()
+assert(b.SlotArt:IsShown() and not b.SlotBackground:IsShown())
+assert(b.NormalTexture:GetAtlas() == "UI-HUD-ActionBar-IconFrame-AddRow" and b.NormalTexture:GetWidth() == 51, "frame left alone")
+-- the frame greyed and tinted bronze, so Blizzard's gold matches FlareUI's
+assert(b.NormalTexture.desaturated == true and b.NormalTexture.color[1] == 0.80 and b.NormalTexture.color[3] == 0.34, "bronze frame")
+do
+    local other = env.CreateFrame("Frame", nil, env.UIParent):CreateTexture()
+    other:SetAtlas("UI-HUD-ActionBar-Totem-Slot")   -- (any art that is not the gold frame keeps its colour)
+    bars.TintButtonFrame({ NormalTexture = other })
+    assert(not other.desaturated and not other.color, "only the action bar frame")
+end
+db.buttonArt = false
+b:UpdateButtonArt()
+assert(not b.SlotArt:IsShown() and b.SlotBackground:IsShown(), "off: the plain slot")
+b.bar = { hideBarArt = false, def = { main = true } }   -- (a bar with its frame: the backdrop still follows the option)
+b:UpdateButtonArt()
+assert(not b.SlotArt:IsShown() and b.SlotBackground:IsShown())
+db.buttonArt, b.bar = true, nil
+b:UpdateButtonArt()
+assert(b.SlotArt:IsShown())
+-- an own bar's button: LibActionButton's own repaint (its fixed grey) gets FlareUI's Status Colours back
+bars.OwnButtonUpdated(a)
+local tint = a.icon.color
+a.icon:SetVertexColor(0.4, 0.4, 0.4)
+assert(a.FlareUI_ColorState == "mana" and a.icon.color[1] == tint[1] and a.icon.color[2] == tint[2], "repainted")
+-- a mouseover macro's redraw (ActionBarsOwn.lua, WatchSlot) leaves the key text as it is
+do
+    local key = a.HotKey:GetText()
+    a.HotKey:SetText("kept")
+    a.flareSameMacro = true
+    bars.OwnButtonUpdated(a)
+    assert(a.HotKey:GetText() == "kept")
+    a.flareSameMacro = nil
+    bars.OwnButtonUpdated(a)
+    assert(a.HotKey:GetText() == key)
+end
 slot[1].usable, slot[1].noMana = true, false
 a:UpdateUsable()
+-- (7.3-beta1 report) an own bar's button out of range: LibActionButton's own range answer (button.outOfRange) and
+-- its repaint turn it the Status Colours' range colour, and back when in range again
+do
+    a.flareBar = "bar1"
+    a.outOfRange = true
+    a.icon:SetVertexColor(0.8, 0.1, 0.1)     -- (LibActionButton's UpdateUsable after a range change)
+    assert(a.FlareUI_ColorState == "range", tostring(a.FlareUI_ColorState))
+    a.outOfRange = false
+    a.icon:SetVertexColor(1, 1, 1)
+    assert(a.FlareUI_ColorState == "normal", tostring(a.FlareUI_ColorState))
+    slot[1].usable, slot[1].noMana = false, true
+    a.outOfRange = true
+    a.icon:SetVertexColor(0.8, 0.1, 0.1)
+    assert(a.FlareUI_ColorState == "mana", "out of mana wins over range, as on Blizzard's buttons")
+    slot[1].usable, slot[1].noMana = false, false
+    a.icon:SetVertexColor(0.4, 0.4, 0.4)
+    assert(a.FlareUI_ColorState == "unusable")
+    slot[1].usable, slot[1].noMana = true, false
+    a.flareBar, a.outOfRange = nil, nil
+    a:UpdateUsable()
+end
 env.ActionButton_UpdateRangeIndicator(a, true, true)
 slot[1].cooldown = { isActive = true, duration = 1.5, startTime = 10 }
 env.ActionButton_UpdateCooldown(a)
@@ -232,7 +319,7 @@ a.cooldown:RunScript("OnCooldownDone")
 assert(a.FlareUI_ReadyBurst.ProcStartAnim:IsPlaying() and a.icon.desaturation == 0)
 a.FlareUI_ReadyBurst.ProcStartAnim:RunScript("OnFinished")
 assert(not a.FlareUI_ReadyBurst:IsShown())
--- (projektxiii 11-27) Show Only When Ready: see-through on a real cooldown, not on the global one, back
+-- Show Only When Ready: see-through on a real cooldown, not on the global one, back
 -- when ready; every button shows in Setup Mode
 fcm.onlyReady = true
 slot[1].cooldown = { isActive = true, duration = 1.5, startTime = 120 }
@@ -251,7 +338,7 @@ slot[1].cooldown, ui.time = nil, 140
 a.cooldown:RunScript("OnCooldownDone")
 assert(a:GetAlpha() == 1 and not a.FlareUI_ReadyHidden, "back when ready")
 a.FlareUI_ReadyBurst.ProcStartAnim:RunScript("OnFinished")
--- (Tride 11-30) Equipped Item Border: an equipment set's button lights while you wear that set
+-- Equipped Item Border: an equipment set's button lights while you wear that set
 do
     local was, sets = slot[1], env.C_EquipmentSet
     local worn = true
@@ -268,7 +355,7 @@ do
     slot[1], env.C_EquipmentSet = was, sets
     bars.PaintEquipped(a)
 end
--- (audit 11-30) a button faded one by one (another addon took the bar's buttons) comes back at the fade
+-- a button faded one by one (another addon took the bar's buttons) comes back at the fade
 a.FlareUI_ReadyHidden, a.FlareUI_FadeAlpha = true, 0.3
 bars.PaintReady(a)
 assert(math.abs(a:GetAlpha() - 0.3) < 0.01 and not a.FlareUI_ReadyHidden)
@@ -285,6 +372,24 @@ assert(a.icon.color[1] == 0.75 and a.icon.desaturation == 0.5)
 bars.SetStatusPalette("disabled")
 bars:Refresh()
 assert(a.icon.color[1] == 1 and a.icon.desaturation == 0 and not a.FlareUI_ColorState)
+-- Disabled: FlareUI paints nothing, the game's own blue (no mana) and grey (unusable) stay
+slot[1].usable, slot[1].noMana = false, true
+a.icon:SetVertexColor(0.5, 0.5, 1)          -- (LibActionButton's blue: the own button's icon hook leaves it)
+assert(a.icon.color[1] == 0.5 and a.icon.color[2] == 0.5 and a.icon.color[3] == 1, "no mana: the game's blue")
+slot[1].usable, slot[1].noMana = false, false
+a.icon:SetVertexColor(0.4, 0.4, 0.4)
+assert(a.icon.color[1] == 0.4 and a.icon.color[3] == 0.4 and not a.FlareUI_ColorState, "unusable: the game's grey")
+-- switched off while a button is blue: Blizzard's blue takes over at once
+bars.SetStatusPalette("flareui")
+slot[1].usable, slot[1].noMana = false, true
+a:UpdateUsable()
+assert(a.FlareUI_ColorState == "mana")
+bars.SetStatusPalette("disabled")
+bars:Refresh()
+assert(a.icon.color[1] == 0.5 and a.icon.color[3] == 1 and not a.FlareUI_ColorState, "off: Blizzard's blue")
+slot[1].usable, slot[1].noMana = true, false
+a:UpdateUsable()
+a.icon:SetVertexColor(1, 1, 1)
 
 -- Click-through is suspended while dragging or in Setup Mode.
 cursor = "item"
@@ -309,7 +414,20 @@ ui.combat = false
 send("PLAYER_REGEN_ENABLED")
 ui:emit("PLAYER_REGEN_ENABLED")
 assert(totem:GetScale() == 1.25 and bag:GetScale() == 0.55)
--- (Malkkav 11-29, 7.1.8) the gryphons are Blizzard's again: FlareUI never sizes them
+-- with FlareUI's own totem bar holding Blizzard's parts, Scale lays that out instead (ActionBarsSmall.lua)
+do
+    local laid = {}
+    local def = { key = "totem" }
+    ns.OwnBars = { Small = { holders = { totem = { took = true } }, BY_KEY = { totem = def },
+        Layout = function(d) laid[#laid + 1] = d end } }
+    bars.TotemSizeSetting().set(nil, 150)
+    assert(laid[1] == def and totem:GetScale() == 1.25, "Blizzard's parked bar keeps its scale")
+    ns.OwnBars.Small.holders.totem.took = nil
+    bars.TotemSizeSetting().set(nil, 125)
+    assert(#laid == 1 and totem:GetScale() == 1.25)
+    ns.OwnBars = nil
+end
+-- the gryphons are Blizzard's again: FlareUI never sizes them
 assert(caps.LeftEndCap:GetScale() == 1 and not ns.Gryphons)
 bag:UpdateSystemSettingSize()
 assert(bag:GetScale() == 0.55, "the custom bag scale follows Blizzard's layout")
@@ -342,7 +460,7 @@ do
     bars.CheckClassPage()
     assert(#drivers == 2, "not in a fight")
     ui.combat = false
-    -- (11-26) Keep Page 1 On Shapeshift: Cat and Bear stay on page 1; with In Stealth, Prowl too
+    -- Keep Page 1 On Shapeshift: Cat and Bear stay on page 1; with In Stealth, Prowl too
     db.keepFormPage = true
     bars:Refresh()
     local bear = { actionbar = 1, bonusbar = 3, form = 1 }
@@ -359,7 +477,7 @@ do
     bars:Refresh()
 end
 
--- (kaminari 12-01) a powershift leaves Forever reporting the form but no bonus bar: bar 1 pages by the
+-- a powershift leaves Forever reporting the form but no bonus bar: bar 1 pages by the
 -- form itself too, Cat to 7 and Bear to 9, page keys and Prowl kept
 do
     local class, db, register = env.UnitClass, ns.db.profile.actionbars, env.RegisterStateDriver
@@ -399,28 +517,6 @@ do
     bars:Refresh()
 end
 
--- (Chand 12-05) DruidActionBarPager pages a druid's bar 1 itself: FlareUI's druid paging steps aside
-do
-    local class, db, register, loaded = env.UnitClass, ns.db.profile.actionbars, env.RegisterStateDriver, env.C_AddOns.IsAddOnLoaded
-    env.UnitClass = function() return "Druid", "DRUID" end
-    local drivers = {}
-    env.RegisterStateDriver = function(frame, key, value)
-        if key ~= "page" then return register(frame, key, value) end
-        drivers[#drivers + 1] = value
-    end
-    env.C_AddOns.IsAddOnLoaded = function(name) return name == "DruidActionBarPager" end
-    db.keepFormPage = true
-    bars:Refresh()
-    assert(drivers[#drivers] == "default" and bars.pagerDriver == nil, "DruidActionBarPager loaded: bar 1 handed back")
-    env.UnitClass = function() return "Rogue", "ROGUE" end
-    db.keepStealthPage = true
-    bars:Refresh()
-    assert(drivers[#drivers] ~= "default", "other classes keep FlareUI's paging")
-    db.keepFormPage, db.keepStealthPage = nil, false
-    env.UnitClass, env.RegisterStateDriver, env.C_AddOns.IsAddOnLoaded = class, register, loaded
-    bars:Refresh()
-end
-
 spellCount = 3
 cursor = "item"
 send("LEARNED_SPELL_IN_SKILL_LINE", 13)
@@ -429,7 +525,7 @@ assert(slot[21].id == 12 and cursor == "item")
 cursor = nil
 ui:emit("CURSOR_CHANGED")
 assert(slot[21].id == 13 and slot[20].id == 11 and character.topRanks.Smite == 3)
--- (Apollyon 12-06: a freeze on level-up) a burst of learned spells is one flush, and every slot moves in
+-- (a freeze on level-up) a burst of learned spells is one flush, and every slot moves in
 -- that flush; a fight stops the moves and its end carries them on
 do
     local subtext = env.C_Spell.GetSpellSubtext
@@ -491,5 +587,136 @@ do
 end
 -- range colours: only on the bars' own buttons
 assert(bars.IsOurs(a) and not bars.IsOurs(env.CreateFrame("CheckButton", "GamepadActionButton1", env.UIParent)))
+
+-- the spellbook's "not on your bars" glow with FlareUI's own bars: put right while their bar 1 shows page 1
+-- in a stance (the game counts the stance's page as bar 1)
+do
+    local item = { spellBookItemInfo = { spellID = 77 }, elementData = { showActionBarStatus = true }, actionBarStatus = 1,
+        Button = { ActionBarHighlight = { Anim = { playing = false, IsPlaying = function(self) return self.playing end,
+            Stop = function(self) self.playing = false end } } } }
+    function item:HasValidData() return true end
+    function item:IsShown() return true end
+    function item:UpdateSynchronizedAnimState(anim, on) anim.playing = on end
+    env.SpellBookItemMixin = { UpdateActionBarAnim = noop }
+    addonLoaded.Blizzard_PlayerSpells()
+    local savedBar, savedOwn, page = env.C_ActionBar, ns.OwnBars, 1
+    local inStance, slots = true, { 30 }         -- on page 3, a hidden page
+    env.C_ActionBar = setmetatable({ HasBonusActionBar = function() return inStance end, HasOverrideActionBar = function() return false end,
+        HasVehicleActionBar = function() return false end, HasTempShapeshiftActionBar = function() return false end,
+        FindSpellActionButtons = function() return slots end, IsHighestSpellRank = function() return true end }, { __index = savedBar })
+    env.C_Spell.IsSpellPassive = function() return false end
+    env.Enum.ActionBarSet = { Mkb = 1 }
+    env.GetActionBarPage = function() return 1 end
+    env.MultiActionBar_GetBarForPage = function() return nil end
+    ns.OwnBars = { Active = function() return true end, MainShownPage = function() return page end }
+    env.SpellBookItemMixin.UpdateActionBarAnim(item)
+    assert(item.Button.ActionBarHighlight.Anim.playing == true, "page 1 held in a stance: a spell on no shown bar glows")
+    slots = { 5 }
+    item.Button.ActionBarHighlight.Anim.playing = true
+    env.SpellBookItemMixin.UpdateActionBarAnim(item)
+    assert(item.Button.ActionBarHighlight.Anim.playing == false, "one on page 1 (shown) stops glowing")
+    page = 7                                     -- the stance's own page shown: Blizzard's answer stands
+    item.Button.ActionBarHighlight.Anim.playing = true
+    env.SpellBookItemMixin.UpdateActionBarAnim(item)
+    assert(item.Button.ActionBarHighlight.Anim.playing == true)
+    env.C_ActionBar, ns.OwnBars = savedBar, savedOwn
+end
+
+-- Flash When Ready: the ready burst on a button of no Fake CM bar, only with the switch on
+do
+    fcm.bars.bar1.enabled = false
+    bars:Refresh()
+    a.FlareUI_ReadyBurst.ProcStartAnim:Stop()
+    local function cooldownEnds(start)
+        slot[1].cooldown = { isActive = true, duration = 8, startTime = start }
+        ui.time = start
+        env.ActionButton_UpdateCooldown(a)
+        assert(a.FlareUI_OnCD or not db.flashReady, "watched while the switch is on")
+        slot[1].cooldown, ui.time = nil, start + 8
+        a.cooldown:RunScript("OnCooldownDone")
+    end
+    cooldownEnds(200)
+    assert(not a.FlareUI_ReadyBurst.ProcStartAnim:IsPlaying(), "off: no flash outside the Fake CM")
+    db.flashReady = true
+    cooldownEnds(300)
+    assert(a.FlareUI_ReadyBurst.ProcStartAnim:IsPlaying(), "on: it flashes")
+    a.FlareUI_ReadyBurst.ProcStartAnim:RunScript("OnFinished")
+    slot[1].cooldown = { isActive = true, duration = 1.5, startTime = 400 }
+    ui.time = 400
+    env.ActionButton_UpdateCooldown(a)
+    slot[1].cooldown, ui.time = nil, 402
+    a.cooldown:RunScript("OnCooldownDone")
+    assert(not a.FlareUI_ReadyBurst:IsShown(), "never for the global cooldown")
+    -- Minimum Cooldown: an 8 s cooldown stays quiet at 10 s, flashes again at Any
+    db.flashMinimum = "10"
+    a.FlareUI_ReadyBurst.ProcStartAnim:Stop()
+    cooldownEnds(500)
+    assert(not a.FlareUI_ReadyBurst.ProcStartAnim:IsPlaying(), "shorter than Minimum Cooldown: no flash")
+    db.flashMinimum = "0"
+    cooldownEnds(600)
+    assert(a.FlareUI_ReadyBurst.ProcStartAnim:IsPlaying(), "Any: it flashes")
+    a.FlareUI_ReadyBurst.ProcStartAnim:RunScript("OnFinished")
+    db.flashMinimum = nil
+    db.flashReady = nil
+    fcm.bars.bar1.enabled = true
+    bars:Refresh()
+end
+-- Show Spell Rank: a spell below its best rank shows the rank in the Counts font; the best rank and
+-- the switch off show nothing
+do
+    local was, forgot = slot[1], 0
+    ns.RadialMenu = { LowRank = function(id) if id == 11 then return 1, "Rank 1" end end,
+        ForgetRanks = function() forgot = forgot + 1 end }
+    slot[1] = { kind = "spell", id = 11 }
+    bars.PaintRank(a)
+    assert(not a.FlareUI_Rank, "off: nothing made")
+    db.showSpellRank = true
+    bars.PaintRankAll()
+    assert(a.FlareUI_Rank:IsShown() and tostring(a.FlareUI_Rank:GetText()) == "1" and a.FlareUI_Rank:GetFont() == "Fonts/Test Font")
+    slot[1] = { kind = "spell", id = 12 }
+    bars.PaintRank(a)
+    assert(not a.FlareUI_Rank:IsShown(), "the best rank shows nothing")
+    slot[1] = { kind = "spell", id = 11 }
+    ui:emit("SPELLS_CHANGED")
+    ui:flushTimers()
+    assert(forgot == 1 and a.FlareUI_Rank:IsShown(), "a rank learned: read again")
+    db.showSpellRank = nil
+    bars.PaintRankAll()
+    assert(not a.FlareUI_Rank:IsShown())
+    slot[1], ns.RadialMenu = was, nil
+end
+-- Cooldown Numbers font: a size, or Automatic (0) keeping the game's size
+do
+    local countdown = a.cooldown:GetCountdownFontString()
+    ns.SetFontUnscaled = function(widget, ...) widget:SetFont(...) end
+    db.cooldownFont = { face = "Cool", size = 18, flags = "OUTLINE" }
+    bars:Refresh()
+    local path, size = countdown:GetFont()
+    assert(path == "Fonts/Cool" and size == 18, tostring(size))
+    db.cooldownFont.size = 0
+    bars:Refresh()
+    path, size = countdown:GetFont()
+    assert(path == "Fonts/Cool" and size == 12, "Automatic: the game's size, read before the first change")
+    db.cooldownFont, ns.SetFontUnscaled = nil, nil
+end
+
+-- FlareUI's own bars take the palette's range and mana colours; with Status Colours off, Blizzard's
+do
+    local savedOwn, updates = ns.OwnBars, 0
+    local own = { config = { outOfRangeColoring = "button", colors = { range = { 0, 0, 0 }, mana = { 0, 0, 0 } } } }
+    function own:UpdateConfig(config) self.config = config; updates = updates + 1 end
+    ns.OwnBars = { Buttons = function(key) return key == "bar1" and { own } or nil end }
+    bars.SetStatusPalette("disabled")
+    bars.OwnButtonColors()
+    assert(own.config.colors.range[1] == 0.8 and own.config.colors.mana[1] == 0.5 and updates == 1, "off: Blizzard's colours")
+    assert(own.config.outOfRangeColoring == "hotkey", "off: out of range reddens only the keybind")
+    bars.OwnButtonColors()
+    assert(updates == 1, "nothing changed: no update")
+    bars.SetStatusPalette("flareui")
+    bars.OwnButtonColors()
+    assert(own.config.colors.range[1] == 1 and own.config.colors.mana[1] == 0.25 and updates == 2, "on: FlareUI's colours")
+    assert(own.config.outOfRangeColoring == "button", "on: the whole icon")
+    ns.OwnBars = savedOwn
+end
 
 print("PASS: action bar skins, bindings, status, cooldowns, click-through, deferred settings and spell ranks")

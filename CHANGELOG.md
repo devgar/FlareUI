@@ -1,163 +1,186 @@
-# FlareUI 7.2.10
+# FlareUI 7.3.7
 
-Buff Reminders now keep watch in fights and dungeons, as far as the game allows. Please test it and tell us how it goes. Plus a big batch of fixes.
+Party pets move closer to their owners, and two fixes from your reports.
+
+## Changed
+- **Party frames:** pets and party targets set to **Below the Frame** now sit right under their owner.
+  - When that member's cast bar shows below the frame, they move down to make room, in fights too.
+  - A click on that cast bar now targets the pet or party target in that spot.
+
+## Fixed
+- **Buff Reminders:** with **In Combat** on, a weapon or pet reminder no longer comes back in later fights once you've put the buff on or have your pet back.
+- **Action Bars:** less lag when you move the mouse over a crowd with mouseover macros on your bars.
+
+# FlareUI 7.3.6
+
+Combat text you can move, every phrase translated in all 12 languages, and fixes for freezes and lag from your reports.
 
 ## Heads up
-- **Bags:** a bag window you moved now keeps its bottom edge in place and grows up, like Blizzard's bags. It stays where you put it.
-- **Bags & Looting:** **Delete Junk When Full** only deletes a grey item that sells for less than the item you loot.
-- **Raid Frames:** **Threat Glow** on raid frames and main tanks now always uses the Raid Style look, whatever your party style:
-  - The border stays lit while a member has aggro.
-  - The health bar flashes: tanks about to lose aggro, everyone else about to pull it.
+- **Restart the game fully after updating.** There is a new file.
+- **Auto Accept Quests** and **Auto Turn-In Quests** moved to **Quest Tracker > Behaviour > Quests**. Your settings carry over, but they now need FlareUI's Quest Tracker on. With the tracker off, they stop.
 
 ## New
-- **Buff Reminders:** **In Combat** (None), in When and Where, shows missing buffs during fights:
-  - **Your Buffs:** Inner Fire, armors, shields, Righteous Fury, paladin auras, aspects, Trueshot Aura, Shadowform, Moonkin Form, Soul Link and Battle Shout.
-  - **Weapon Buffs** and **Pets**.
-  - The game puts strict limits on addons in fights. In Combat has:
-    - No click to cast.
-    - No group buffs.
-    - No sounds.
-    - No timers: a buff shows only once it's gone, not while it runs out.
-  - This is the most the game allows, and it's new: please try it and report any problems or Lua errors in **#bug-reports** on Discord.
-- **Player Cast Bar:** **Show** > **Channel Ticks** (off) marks where each tick of a channelled spell lands. Separate Player Cast Bar only.
-- **Loot Roll Window:** **Grow Down** and **Grow Up**, like the Loot Window.
+- **Quality of Life > Gameplay:** **Scrolling Combat Text** (off). Splits Blizzard's combat text about you into three boxes you can move in Edit Mode:
+  - **Damage Taken**
+  - **Healing Received**
+  - **Other Messages**
+- **Scrolling Combat Text:** each box has its own options in Edit Mode:
+  - **Alignment** (Centre) and **Font Size** (20)
+  - **Line Gap** (0) and **Max Lines** (9)
+  - **Direction** (Up)
+  - **Line Time** (1.9 seconds) and **Fade Time** (0.6 seconds)
+  - **Drifting Lines** (off)
+- **Quality of Life > Fonts:** a font for **Scrolling Combat Text** (Default, Blizzard's font).
+- **Unit frames:** **Mirror Portrait** (on) in Edit Mode, for frames with the portrait on the right. Turn it off to see the portrait the way the game draws it.
+- **Bags & Looting > Fonts:** **Loot Window** has its own font. It starts as a copy of your Loot Rolls font.
 
 ## Changed
-- **Buff Reminders:** in dungeons, raids and battlegrounds, your own missing buffs now show too, after the other icons. They can't be clicked.
-- **Performance:** less work for Greater Blessings in big raids, for Proc Glow and Active Highlight while they're off, and for nameplates.
+- **Action Bars:** in Status Colours, Disabled is now called **Range Check Off**. Out of range, only the keybind turns red. Icons still turn blue without enough mana and grey when you can't use the spell.
+- **Unit frames and nameplates:** unfriendly units are now orange, as in Blizzard's UI. Hostile units stay red.
+- **Quality of Life > Gameplay:** new order: Convenience, Map & Mail, Combat. **Skip Gossip** and **Train All Skills** are now in Convenience.
+- **Translations:** every phrase is now translated in all 12 languages. French by Brainc3ll (#305).
 
 ## Fixed
-- **Chat:**
-  - Pressing Shift while you hover an item link shows the comparison.
-  - Closing a chat window during a fight no longer leaves its text over the main chat. It closes when the fight ends.
-  - **New Window**, **Pop Out** and **Dock** are greyed out during a fight when they can't work.
-- **Tooltips:** no empty space for the health bar after moving from a mob to an object.
-- **Mail:** the alt button no longer covers the postage.
-- **Quest Tracker:** with Kerzo's Quest Log open, clicking a quest shows that quest's details.
-- **Party Frames:**
-  - In Raid Style, a cast bar set Above moves the auras out of the way after you change style or profile.
-  - After you leave Edit Mode during a fight, the frames go back to their normal layer when it ends.
-  - With Total RP 3, pets and party targets show the right names.
-- **Flag Carriers:** font, colour and class colour changes show without a reload.
-- **Loot Feed:** **At the Cursor** opens at the pointer when Scale isn't 100%.
-- **Buff Reminders:** after a reload during a fight, **In Combat** works straight away.
-- **Minimap:** an error from another addon's map button no longer stops map buttons from staying above the border.
+- **Party and raid frames:** the game no longer freezes at the first pull after a reload (#302).
+- **Action Bars:** no more lag when you sweep the mouse over a crowd with mouseover macros on your bars.
+- **Nameplates:** quest marks no longer go missing on enemies that only drop a quest item.
+- **Chat:** your tab order stays the same after you log in again.
+- **Setup tour:** it now names the right Nameplates heading, **Plate Types**.
+- **German and Korean:** corrected a few wrong option names.
 
-# FlareUI 7.2.9
+# FlareUI 7.3.5
 
-Nameplates gain a plate type for pets and totems, quest icons and a Hot Streak glow, plus a batch of fixes.
+Dispel colours on the health bar, a totem bar you can turn, chat sounds for guild and raid leader, and fixes from your reports.
 
 ## Heads up
-- **Chat:** **Whisper Sound** has a new **Blizzard** choice, now the default, which plays the game's own sound.
-  - Picking **Off** or another sound now mutes Blizzard's whisper sound.
-  - If you had **Off** before, it is now **Blizzard**.
-- **Nameplates:** the **Defensives** and **Crowd Control** switches are now one **Show** dropdown. Your settings are kept.
-- **Nameplates:** **Quest Marks** > **Icon** is now called **Exclamation Mark**.
-- **Dungeons:** **Pull Warning** sound **Boss Whisper** is now **Boss Emote**.
+- **Restart the game fully after updating.** The set item lock in your bags is a new picture.
+- **Status Colours > Disabled:** works as it did before 7.3.4. Icons turn blue without enough mana, grey when you can't use the spell and red out of range.
+- **Dispel Highlight:** new, stronger colours, on the border too:
+  - Magic: blue
+  - Curse: purple
+  - Disease: brown
+  - Poison: bright green
 
 ## New
-- **Nameplates:** **Minion NPC** plate type for pets, totems and guardians. It sits above **Minor NPC** in the list.
-  - Each profile's Minor NPC setup was copied to it, so your plates look the same.
-- **Nameplates:** **Quest Marks** > **Objective Icon**: a sword for kill quests, a bag for item quests.
-- **Nameplates:** **Show** > **Swap Sides** (off) swaps the Crowd Control and Defensives sides.
-- **Proc Glow:** Hot Streak lights up Pyroblast.
-- **Buff Reminders:** Blessings on **Automatic** pick for each member: Kings for tanks, Might or Wisdom by class and druid form. Another blessing from that list counts as covered.
-- **Unit Frames:** **Max Buffs** and **Max Debuffs** go up to 16.
+- **Unit, party and raid frames:** **Dispel Highlight** can now colour the **Health Bar**, the **Border** or both. Your current setting carries over.
+- **Totem bar:** two new options in Edit Mode:
+  - **Orientation** (Horizontal)
+  - **Growth** (Right): Right or Left, or Down or Up when the bar is vertical
+- **Chat:** Whisper Sound is now **Chat Sounds**, with a sound for each. Your whisper sound carries over.
+  - **Whispers** (Whisper)
+  - **Guild** (Off)
+  - **Raid Leader** (Off)
 
 ## Changed
-- **Rumble:** **Procs** also covers Clearcasting, Omen of Clarity, Elemental Focus and Searing Light.
-- **Proc Glow:** Overpower, Revenge, Riposte, Counterattack and Mongoose Bite stay lit when you are short of rage or mana.
-- **Range Fading:**
-  - Hunter frames fade below level 12.
-  - Arcane Shot and Serpent Sting are now used for the range check.
-  - Out of combat, the range check uses about 28 yards.
-- **Bags:** the Bank works with Bagnon when Bagnon's own bag is off.
-- **Tooltips:** item tooltips in loot rolls and the loot window open toward the centre of the screen.
-- **Nameplates:** Name Only plates show the quest mark.
-- **Compatibility:** works with Total RP 3.
-- **Spellbook:** **Update Spell Ranks** places every move at once and runs faster.
-- **Performance:** less work in nameplates, Proc Glow, the threat list, auras and unit tooltips.
-- **Translations:** unused phrases removed from every language.
-- **French:** translations for the 7.2.8 changes. By Brainc3ll.
+- **Cast bar:** FlareUI's player cast bar always shows above the action bars.
+- **Bags:** the lock on equipment set items is now white with a black outline.
 
 ## Fixed
-- **Quest Log:** clicks in Kerzo's Quest Log work again.
-- **Buff Reminders:**
-  - The spot no longer moves as it grows from the centre.
-  - The spot no longer jumps after fights.
-  - Poisons and sharpening stones no longer set off a false weapon reminder.
-- **Dungeons:** the **Pull Warning** Boss sound plays again.
-- **Rumble:** works on the game's big proc art.
-- **Faster Auto Loot:**
-  - The loot window stays hidden while it loots, with Gamepad UI on or off.
-  - The loot window comes back at full opacity.
-- **Bags:** blocked item use from bags.
-- **Mail:** the TSM mail window no longer sits in the top right corner.
+- **Loot Rolls:** a roll you could still answer no longer disappears when another item's roll ends.
+- **Loot Rolls:** the buttons no longer stay up when a WeakAura rolls for you the moment the roll starts.
+- **Buffs:** weapon enchant icons show again with **Growth** on **Centre**, in fights too.
+- **Buff Reminders:** your own Total RP 3 card no longer pops up when you move the mouse off a reminder.
+- **Party and raid frames:** **Weakened Soul** no longer lands in the buff row when buffs and debuffs share a place.
+- **Resource Bars:** the off-hand bar no longer shows "Waiting" when you have no off-hand weapon.
+- **Chat:** **Close Whisper Window** no longer gives an error when the game hides the other player's name. Middle-click the tab to close those windows (#304).
+- **Sounds:** **Pull Warning Sound** and the Buff Reminders **Sound** now play when set to Whisper, even if your whisper sound is different or off.
+- **Hungarian:** new phrases translated, by Xentinus (#303).
 
-# FlareUI 7.2.8
+# FlareUI 7.3.4
 
-Name Only plates that show the whole plate outside cities, more sounds to pick from, and fixes for three things 7.2.7 broke.
-
-## New
-- **Nameplates, Show Whole Plate:** new choice **Outside Cities** (off) in Name Only Mode. The unit type shows its whole plate out in the world and only names in cities and inns.
-- **Unit Frames and Party Frames, Class Colour Name Box** (off): now on the target, focus, target of target, target of focus and party frames too, in Forever Style. A player's name box takes their class colour even with Class Colours off, so Tint Health can start the bar from green.
-- **Meters, Pull Warning Sound:** pick the sound Pull Warning plays: **Raid Warning** (default), Boss Whisper, Ready Check or Alarm.
-- **Chat, Whisper Sound:** three new sounds between the quiet Whisper and the loud Raid Warning: **Map Ping**, **Toast** and **Invite**.
-
-## Changed
-- **Buff Reminders:** a reminder with no spell or item to show now names itself at the top of its tooltip, like "Low Durability" or "Pets".
-
-## Fixed
-- **Buff Reminders, Weapon Oil / Stone:** the reminder shows again when you carry no oil or stone. It only stays quiet then with **Only Items in Your Bags** on.
-- **Buff Reminders, Growth:** **Down** and **Up** (Right and Left in a row) start at the frame's edge again, instead of from its middle.
-- **Chat:** with IM style, the edit box no longer stays in sight over a faded chat. It shows faintly while the chat is up and fades out with it.
-
-# FlareUI 7.2.7
-
-Pick which side Threat Text sits on, centre both lines of Two-Line Text, buff food reminders for any food in your bags, and fixes for loot, chat links, the minimap drawer and controller rumble.
+Revert Changes in Edit Mode, clearer settings, smoother play in battlegrounds, and fixes from your reports.
 
 ## Heads up
-- **Nameplates, Threat Text:** it now always sits further out than the level, on the side you pick (default **Right**). If your level is on the right, the threat text moves from the left side over to the right, past the level. Pick **Left** to have it back where it was.
+- **Restart the game fully after updating.** Chat history is now saved for each character separately.
+- **Quality of Life:** Move Any Window now only moves windows. Loot rolls, toasts and battleground objectives have their own switches. If you had Move Any Window off, **Move Battleground Objectives** starts off for you.
 
 ## New
-- **Nameplates, Threat Text:** new **Left** and **Right** choices under the line in the dropdown. The text always sits further out than the level box: past it when both are on the same side, beside the bar when the level is across or set to Follow Name.
-- **Unit Frames and Party Frames, Two-Line Text:** with it on, a name can share a Health Text slot with numbers, with the name on top and the numbers under it. Put both in the Centre slot to centre both lines.
+- **Edit Mode:** **Revert Changes** on every FlareUI frame. It puts the frame's settings and position back to how they were when you opened Edit Mode. Blizzard's **Revert All Changes** button now puts back FlareUI's frames too.
+- **Visibility:** a new choice, **Out of Combat**, on every Visibility list (bars, chat, meter, Fake Cooldown Manager and faded frames).
+- **Quality of Life > Convenience:** **Hide Level Box** (off). Hides the level box on Blizzard's nameplates and shows the level before the name. Only while FlareUI's Nameplates are off.
+- **Quality of Life > Convenience:** **Move Loot Rolls and Toasts** and **Move Battleground Objectives** (both on).
+- **Nameplates:** a new font, **Buffs & Debuffs**, for the timers and stacks above the plate.
+- **Action Bars:** **Cooldown Flash** (Off, Any Length, 10 Seconds, 30 Seconds, 1 Minute or 2 Minutes). It replaces Flash When Ready in Button Effects, and your setting carries over.
+- **Party:** **Pets** and **Party Targets** can sit **Left of the Frame**.
+- **Buff Reminders:** custom reminders with a spell now show in fights with **In Combat > Your Buffs**. They also show in dungeons and raids outside fights.
+- **Party and raid frames:** with **Only Dispellable Debuffs** on, priests still see their own **Weakened Soul**.
 
 ## Changed
-- **Unit Frames, Tint Health:** with **By Health** and Class Colours both on, players start from their class colour instead of green. They still turn yellow at half health and red near death.
-- **Buff Reminders, Food:** any food in your bags that gives Well Fed counts, not only the last one you ate. This matters most with **Only Items in Your Bags** on.
-- **Cast Bars:** timers over a minute now read in minutes, like "80:00", so a long **Show Craft Batch** timer no longer shows as "4800.0".
-- **Chat:** with IM style and the edit box **Inside**, the box stays faintly in sight when you're not typing, and the chat lines stay pushed up above it.
+- **Edit Mode:** the buttons are reworked. Revert Changes, Reset Settings and **Default Position** sit side by side. The frame's own buttons (FlareUI Settings, Copy Look) come after a line at the bottom.
+- **Edit Mode:** Reset Settings asks first, and your frame stays where it is.
+- **Edit Mode:** a bar snapped above or below another one now grows on both sides when you change its size. Drag and snap it again to update an old snap.
+- **Reload prompts:** they now ask "Reload now to apply your changes?", and you get one prompt per profile switch, copy, reset or import.
+- **Chat messages:** all FlareUI chat messages start with one blue "FlareUI:" tag. Errors show in red.
+- **Settings:** tab names are clearer: Bars, Cooldown Manager, Frames, Auras and Look. Many descriptions are rewritten.
+- **Settings:** the About card lists the slash commands. Chat, Meters and Minimap have Edit buttons.
+- **Settings search:** finds Edit Mode options in closed sections, opens that section, and shows the option's own description.
+- **What's New:** opens by itself only when there is something New or a Heads up.
+- **Nameplates** (your settings carry over):
+  - Show Target's Plate became **Show Whole Plate > On Your Target**.
+  - Arrow and Arrow Position are now one **Arrow** dropdown.
+  - Colour Where became **Everywhere** in **Colour Mob Types**.
+  - The cast bar switches are now one **Show** dropdown.
+  - The Extras tab is now **Threat & Icons**.
+  - Plate types are called Friendly Minion, Enemy Minion and Minor Enemy.
+- **Nameplates:** the target arrow on **Top** now sits above the name and the aura row.
+- **Action Bars:** **Icon Scale** is back on bars with **Bar Frame Art**. There it grows the whole bar, frame and dividers too.
+- **Action Bars:** Hide Bar Scrolling is now **Page Arrows** (on Action Bar 1). Your setting carries over.
+- **Action Bars:** with Visibility set to **Always**, the Opacity row stays.
+- **Action Bars:** **Status Colours > Disabled** keeps icons in their normal colours. Out of range turns only the keybind red, as on Blizzard's buttons.
+- **Character Sheet Enchants:** a small icon beside each slot instead of the text: the enchant icon when enchanted, a red X when missing. Hover it for the name.
+- **Tooltips:** Healing & Damage is now part of **Simplified Item Stats**.
+- **Meters:**
+  - Threat Text is now **Threat Numbers**.
+  - The threat choices are now **Threat Tab Only** and **Switch in Combat**.
+  - **Pull Warning** is one dropdown, and **Pull Warning Sound** has more sounds and an Off choice.
+- **Chat:** **Ready Check** and **Boss Emote** added to the whisper sounds.
+- **Buff Reminders:** Playstyle is gone. Reminders follow your role, then your class. Group Size and Hide moved from Edit Mode to the settings panel.
+- **Unit frames:** boss frames have **Threat Text**. Tank Targets can sit Left of the Frame. Raid frames can grow from the Centre.
+- **Performance:** less work in the background and in fights: own action bars, raid frames, nameplates, chat, Buff Reminders and tooltips. Nameplates no longer hitch when a plate changes unit type.
 
 ## Fixed
-- **Bags & Looting, Faster Auto Loot:** the loot window no longer stays open now and then on corpses. Slots the server turned down are asked for again.
-- **Chat:** with IM style and the edit box **Inside**, a link on the bottom chat line can be clicked again.
-- **Minimap drawer:** Dungeon Journal opens from the drawer again and has its round icon back.
-- **Quality of Life, Rumble:** with **Procs** picked, the controller now rumbles on FlareUI's **Proc Glow** glows, which are most procs in Forever.
-- **Buffs:** auras that refresh over and over, like Demonic Knowledge's, no longer make the row flash with **Arrival Animation** on.
-- **Buff Reminders, Weapon Oil / Stone:** with **Only Items in Your Bags** on, the reminder stays quiet while you carry no oil or stone that suits your weapon.
-- **Tooltips, At the Cursor:** a world tooltip no longer lingers on the pointer for a second after you move off the unit.
-- **Nameplates, Total RP 3:** TRP3's Original Name setting turns roleplay names off again. With **Colour By Class**, plates use TRP3's custom health colour. By z0n.
+- **Party and raid frames:** big FPS drop in battlegrounds and a freeze when a fight started (#302).
+- **Loot Rolls:** a roll made by another addon or a macro now counts as your choice. Before, it closed as a pass.
+- **Action Bars:** Masque skins FlareUI's own bars again.
+- **Edit Mode:** "Cannot anchor to a region dependent on it" error when a dropdown change moved paired switches (#301).
+- **Buffs:** weapon enchant icons no longer cause "Interface action failed" in fights.
+- **Buff Reminders:** a Total RP 3 profile card no longer covers a reminder's tooltip.
+- **Bags:** Junk Coin no longer turns junk back to full colour after you clear a category filter.
+- **Welcome tour:** dragging the window on its last page no longer leaves the Reload button behind.
+- **Settings:** wrong descriptions and tips on several rows. Loot Window, Loot Feed and Minimap Icons showed the wrong default, and Minimap Icons' Reset turned 3 icons off.
+- **French:** new phrases translated, by Brainc3ll (#300).
 
-# FlareUI 7.2.6
+# FlareUI 7.3.3
 
-Smooth Animated Bars on every nameplate, and fixes for the 7.2.5 login error and arrow-key chat history.
-
-A big thank you to Jordanburch101, the author of Smooth Animated Bars, who added nameplate support to their addon and sent FlareUI's side of it too.
-
-Please tell us on Discord if **Arrow Keys for History** misbehaves with your keyboard layout.
+Nameplate class icons, a Friendly Minions plate type, and steadier controller play.
 
 ## New
-- **Nameplates:** with Smooth Animated Bars 1.16.0 or later, every FlareUI nameplate gets its liquid health bar, and its DoT marker shows on every mob you've dotted, not only your target. By Jordanburch101.
+- **Nameplates:** **Class Icon** (Off). Shows a round class icon beside a player's plate, on the **Left** or **Right**.
+- **Nameplates:** a new plate type, **Friendly Minions**, for friendly pets, totems and guardians. It starts with your current minion settings.
+- **Quality of Life > Controller:** **Rumble** has two new choices, both off:
+  - **Loss of Control**: when you are stunned, feared, silenced or rooted.
+  - **Whispers**: when a player or Battle.net friend whispers you.
 
 ## Changed
-- **Action Bars:** while DruidActionBarPager is loaded, FlareUI leaves druid form paging to it, so your bar no longer lands on the wrong page.
+- **Nameplates:** **Level** is now one dropdown. Pick **Box**, **Disc** or **Follow Name**, then **Left** or **Right**. Follow Name with Right puts the level after the name. Your setting carries over.
+- **Nameplates:** Minion NPC is now called **Enemy Minions**, and Minor NPC is now **Minor**. Your settings stay the same.
+- **Nameplates, Icons section:**
+  - **Elite & Rare** shows only on NPC plates.
+  - **Quest Marks** no longer shows on minions.
+  - Friendly NPCs show quest marks as **Exclamation Mark** or **Progress**.
+- **Controller, LB + D-pad group targeting:**
+  - Party pets are included.
+  - The first press in a fight starts at the top-left frame.
+- **Controller:** **Pick Your Colours** opens a list of class colours instead of Blizzard's colour picker.
+- **Controller:** rumble stays off while another controller addon is loaded, so the two don't cut each other off.
+- **Action Bars page:** in Gamepad Mode it says that the game's controller bars replace FlareUI's.
 
 ## Fixed
-- **Buffs & Debuffs:** no more "Cannot assign script handler for 'onhide'" Lua error at login and on /reload. It came with 7.2.5's **Arrival Animation** change.
-- **Chat:** **Arrow Keys for History** now works. With it ticked, Up and Down alone go through the messages you sent.
-- **Bags:** with **Skin Item Slots** set to **Plain Empty Slots**, empty slots light up again when you point at them, or at their bag on the bag bar.
-- **Minimap drawer:** clicking ItemRack in the drawer no longer closes the drawer, and ItemRack's set list with it.
-- **Minimap drawer:** TomTom's waypoint pins no longer show up as an addon in **Addons in the Drawer**.
-- **French:** translations for the 7.2.5 changes. By Brainc3ll.
-
+- **Action Bars:** empty slots on FlareUI's bars no longer catch clicks (#298).
+- **Collapsible Micro Menu:** folding no longer moves the Game Menu button.
+- **Edit Mode:** FlareUI's action bar windows have the **Quick Keybind Mode** button again.
+- **Nameplates:** the Live Preview in Name Only Mode no longer shows sample auras. Name Only plates no longer play **Aggro Flash**.
+- **Controller:** fewer "Interface action failed" errors and stuck buttons. FlareUI no longer changes Blizzard's quest tracker, chat windows or loot window in a way that blocks the controller.
+- **Controller:** the FlareUI button in the Escape menu now works during a fight.
+- **Controller:** less stutter when you press LT or RT with a radial menu on a stick.
+- **French:** new phrases translated, by Brainc3ll (#299).

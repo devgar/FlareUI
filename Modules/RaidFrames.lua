@@ -30,7 +30,7 @@ local MAX_GROUPS, GROUP_SIZE, MAX_RAID = 8, 5, 40
 local MAX_TANKS = 4
 local TILE_TEMPLATE = "SecureUnitButtonTemplate,PingableUnitFrameTemplate,BackdropTemplate"
 local DEFAULT_POSITION = { point = "LEFT", x = 2, y = 0 }
-local TANK_DEFAULT_POSITION = { point = "BOTTOMLEFT", x = 2, y = 106 }
+local TANK_DEFAULT_POSITION = { point = "BOTTOMLEFT", x = 2, y = 96 }
 local RANGE_INTERVAL = 1   -- a safety re-check: range comes from UNIT_IN_RANGE_UPDATE
 local READY_CHECK_HOLD = 6
 local INSIDE = { "INSIDE_TOP", "INSIDE_TOPLEFT", "INSIDE_TOPRIGHT", "INSIDE_CENTER", "INSIDE_LEFT", "INSIDE_RIGHT",
@@ -88,23 +88,31 @@ local LAYOUT_SNIPPET = [[
         end
     end
     if used == 0 then return end
+    -- Groups per Line: a line holds that many groups, the next ones start a new line beside it (rows) or
+    -- below it (columns); Growth works inside each line
+    local per = self:GetAttribute("perLine") or 8
+    local lines = math.ceil((self:GetAttribute("maxGroups") or 8) / per)
     local span = rows and h or w
     local across = 5 * (rows and w or h) + 4 * gap
-    local total = used * span + (used - 1) * ggap
-    local full = 8 * span + 7 * ggap
+    local full = per * span + (per - 1) * ggap
+    local band = lines * across + (lines - 1) * ggap
     for i = 1, used do
         local g = order[i]
-        local offset = (i - 1) * (span + ggap) - total / 2
+        local line, j = math.floor((i - 1) / per), (i - 1) % per
+        local inLine = math.min(per, used - line * per)
+        local total = inLine * span + (inLine - 1) * ggap
+        local offset = j * (span + ggap) - total / 2
         if grow == "DOWN" then
-            offset = (i - 1) * (span + ggap) - full / 2
+            offset = j * (span + ggap) - full / 2
         elseif grow == "UP" then
-            offset = full / 2 - span - (i - 1) * (span + ggap)
+            offset = full / 2 - span - j * (span + ggap)
         end
+        local start = -band / 2 + line * (across + ggap)
         g:ClearAllPoints()
         if rows then
-            g:SetPoint("TOPLEFT", self, "CENTER", -across / 2, -offset - room)
+            g:SetPoint("TOPLEFT", self, "CENTER", start, -offset - room)
         else
-            g:SetPoint("TOPLEFT", self, "CENTER", offset, across / 2)
+            g:SetPoint("TOPLEFT", self, "CENTER", offset, -start)
         end
     end
 ]]
@@ -167,7 +175,7 @@ local function RawDb()
     return db and db.raid
 end
 
--- EVERY SETTING PER RAID SIZE (e_kul): a raid size keeps only what was changed while it was
+-- EVERY SETTING PER RAID SIZE: a raid size keeps only what was changed while it was
 -- picked as Edit Mode's Raid Size (db.sizes[tier][key]); the rest is the shared value, so nobody's frames
 -- change. GetDb() is that view: reads take the size in use (in a raid: the group's; in Edit Mode: the one
 -- picked), writes from Edit Mode go to the picked size. These stay one for all sizes: the positions, the
@@ -182,7 +190,10 @@ local sizeView = setmetatable({}, {
         local db = RawDb()
         if not db then return nil end
         if RF.SHARED[key] then return db[key] end
-        local own = db.sizes and db.sizes[RF.SizeTier()]
+        -- (the raid size is asked only when some size keeps its own values: most never do, and every
+        -- tile reads its settings through here on each health update)
+        local sizes = db.sizes
+        local own = sizes and next(sizes) ~= nil and sizes[RF.SizeTier()]
         if own and own[key] ~= nil then return own[key] end
         return db[key]
     end,
@@ -236,7 +247,7 @@ function RF.EditingSize()
     return IsEditing() or (LEM and LEM.IsInEditMode and LEM:IsInEditMode()) and true or false
 end
 
--- (e_kul and others) Width, Height and Power Height per raid size: Raid Size (Edit Mode's
+-- Width, Height and Power Height per raid size: Raid Size (Edit Mode's
 -- sample) picks which size the Size section sets. A size takes its own copy (db.sizes[tier]) only once
 -- changed; until then it uses the shared values, so nobody's frames change. In a raid the size in use comes
 -- from the group (up to 10, up to 25, more); a change of size lays the frames out again, after a fight.
@@ -250,7 +261,8 @@ end
 function RF.SizeValue(key, tier)
     local db = RawDb()
     if not db then return nil end
-    local own = db.sizes and db.sizes[tier or RF.SizeTier()]
+    local sizes = db.sizes
+    local own = sizes and next(sizes) ~= nil and sizes[tier or RF.SizeTier()]
     if own and own[key] ~= nil then return own[key] end
     return db[key]
 end
@@ -296,26 +308,68 @@ end
 local raidView = View(TileSize)
 local tankView = View(TankSize, TANK_OWN)
 
+-- The tiles read their settings many times per health update. They read a plain copy instead: each
+-- value is looked up through the view once and kept on the copy, so later reads are plain fields. The
+-- copies are dropped at every new frame, at the start of each Refresh (every setter, the Raid Size,
+-- Edit Mode, a profile change and a new raid size end in one), and on a write through them: a value is
+-- never older than the frame it was read in. Edit Mode's dialogs and the panel's previews keep the views.
+RF.Copies = {}
+function RF.ForgetSettings()
+    for _, t in ipairs(RF.Copies) do wipe(t) end
+end
+function RF.SettingsCopy(view)
+    local copy, none = {}, {}   -- none: keys read as nil, so they don't go through the view again
+    RF.Copies[#RF.Copies + 1] = copy
+    RF.Copies[#RF.Copies + 1] = none
+    return setmetatable(copy, {
+        __index = function(t, key)
+            if none[key] then return nil end
+            local v = view[key]
+            if v == nil then none[key] = true else rawset(t, key, v) end
+            return v
+        end,
+        -- (only for keys not on the copy: the view saves it, and every copy starts again)
+        __newindex = function(_, key, value)
+            view[key] = value
+            RF.ForgetSettings()
+        end,
+    })
+end
+-- the copy of this frame (GetTime is the same for the whole frame)
+function RF.CurrentCopy(copy)
+    local now = GetTime()
+    if now ~= RF.copyTime then
+        RF.copyTime = now
+        RF.ForgetSettings()
+    end
+    return copy
+end
+local raidCopy = RF.SettingsCopy(raidView)
+local tankCopy = RF.SettingsCopy(tankView)
+
 local raidCtx = {
-    Settings = function() return raidView end,
+    Settings = function() return RF.CurrentCopy(raidCopy) end,
     PreviewData = function(f) return f.sample or SAMPLES[1] end,
     ReadyHold = function() return readyHold end,
     fontKey = "raid",   -- the raid frames' fonts (PartyFrames.lua PF.FontKey)
     TextDb = RawDb,     -- where Health / Power Text are kept (PartyFrames.lua PF.MidDb): the raid table itself
 }
 local tankCtx = {
-    Settings = function() return tankView end,
+    Settings = function() return RF.CurrentCopy(tankCopy) end,
     PreviewData = function(f) return f.sample or SAMPLES[1] end,
     ReadyHold = function() return readyHold end,
     fontKey = "raid",
     TextDb = RawDb,
 }
--- for the settings previews' sample tiles
-RF.PreviewCtx, RF.PreviewSamples = raidCtx, SAMPLES
+-- for the settings previews' sample tiles: the raid's, reading the view itself (drawn right after a
+-- panel change, which need not pass through Refresh)
+RF.PreviewCtx, RF.PreviewSamples = {}, SAMPLES
+for key, value in pairs(raidCtx) do RF.PreviewCtx[key] = value end
+RF.PreviewCtx.Settings = function() return raidView end
 
 local function Mode()
     local db = GetDb()
-    return (db and db.sort ~= "GROUP" and db.sort) and "flat" or "group"
+    return (db and db.sort ~= "GROUP" and db.sort ~= "GROUPTANK" and db.sort) and "flat" or "group"
 end
 
 -- Growth: "CENTER", "DOWN" or "UP"; rows only (columns grow from the middle)
@@ -334,7 +388,7 @@ end
 --------------------------------------------------
 local Tile = PF and PF.Tile
 
--- Tank Targets (main tank frames): what each main tank is targeting, below or right of its frame. A
+-- Tank Targets (main tank frames): what each main tank is targeting, below, right or left of its frame. A
 -- secure button, child of the tank's tile: the header runs the tile's unit snippet as it hands the
 -- tile its unit, in combat too, and the snippet gives the button "<tank>target". A unit watch shows
 -- it while that target exists; a light poll paints it (no event says a tank's target changed).
@@ -346,21 +400,33 @@ TT.SNIPPET = [[
     if unit then target:SetAttribute("unit", unit .. "target") else target:SetAttribute("unit", nil) end
 ]]
 
--- Target Frame Width / Height (as Party Targets): unset, the tank's width, and its height to
--- the right or TT.HEIGHT below
+-- Target Frame Width / Height (as Party Targets): unset, the tank's width, and its height beside
+-- the frame or TT.HEIGHT below
 function TT.Size(w, hh)
     local db = GetDb()
     local mt = db and db.mainTanks
     local place = TT.Place()
     local width = mt and tonumber(mt.targetWidth) or w
-    local height = mt and tonumber(mt.targetHeight) or (place == "RIGHT" and hh or TT.HEIGHT)
+    local height = mt and tonumber(mt.targetHeight) or (TT.Beside(place) and hh or TT.HEIGHT)
     return width, height
 end
 
 function TT.Place()
     local db = GetDb()
     local v = db and db.mainTanks and db.mainTanks.tankTargets
-    return (v == "BOTTOM" or v == "RIGHT") and v or "OFF"
+    return (v == "BOTTOM" or v == "RIGHT" or v == "LEFT") and v or "OFF"
+end
+-- Right of the Frame or Left of the Frame (as Party Targets)
+function TT.Beside(place) return place == "RIGHT" or place == "LEFT" end
+-- a target frame t (live or sample) at its spot by its tank's frame f
+function TT.Anchor(t, f, place)
+    if place == "RIGHT" then
+        t:SetPoint("TOPLEFT", f, "TOPRIGHT", TT.GAP, 0)
+    elseif place == "LEFT" then
+        t:SetPoint("TOPRIGHT", f, "TOPLEFT", -TT.GAP, 0)
+    else
+        t:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 0, -TT.GAP)
+    end
 end
 
 function TT.Update(t)
@@ -456,11 +522,7 @@ function TT.PlaceSample(f, w, hh)
     -- error would stop the raid preview's layout halfway (Width and Height would move only the gaps)
     s.Name:SetText(L["Target"])
     s:ClearAllPoints()
-    if place == "RIGHT" then
-        s:SetPoint("TOPLEFT", f, "TOPRIGHT", TT.GAP, 0)
-    else
-        s:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 0, -TT.GAP)
-    end
+    TT.Anchor(s, f, place)
     s:SetSize(TT.Size(w, hh))
     s:Show()
 end
@@ -474,11 +536,7 @@ function TT.Layout()
     for _, t in ipairs(TT.frames) do
         local f = t:GetParent()
         t:ClearAllPoints()
-        if place == "RIGHT" then
-            t:SetPoint("TOPLEFT", f, "TOPRIGHT", TT.GAP, 0)
-        else
-            t:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 0, -TT.GAP)
-        end
+        TT.Anchor(t, f, place)
         local tw, th = TT.Size(w, hh)
         t:SetSize(tw, th)
         -- Target Border (None until picked: the look they always had)
@@ -500,6 +558,25 @@ function TT.Layout()
         else
             RegisterUnitWatch(t)
         end
+    end
+    -- the re-read runs only while the target frames can show (Off: none is watched or shown)
+    TT.SetTicking(place ~= "OFF")
+end
+
+-- Tank Targets: a tank's target has no event of its own, so the shown ones are read again
+-- every 0.3 s
+function TT.Tick()
+    if TT.Place() == "OFF" then return end
+    for _, t in ipairs(TT.frames) do
+        if t:IsVisible() then TT.Update(t) end
+    end
+end
+function TT.SetTicking(on)
+    if on and not TT.ticker then
+        TT.ticker = C_Timer.NewTicker(0.3, TT.Tick)
+    elseif not on and TT.ticker then
+        TT.ticker:Cancel()
+        TT.ticker = nil
     end
 end
 
@@ -638,16 +715,37 @@ local function Gaps(db)
     return (db.spacing or 10) - pad, (db.groupSpacing or 10) - pad, tanks - pad
 end
 
--- the frame's own size: the largest raid, so its centre (where the raid grows from) stays put
+-- Groups per Line (Group Order Group only; per raid size): how many groups before a new line starts. At most
+-- two lines (more would run off the screen), so the least is half the size's groups: 10 players 1,
+-- 25 players 3, 40 players 4
+function RF.PerLineMin() return math_ceil(RF.MaxGroups() / 2) end
+function RF.PerLine()
+    local db = GetDb()
+    if Mode() ~= "group" then return MAX_GROUPS end
+    local n = tonumber(db and db.groupsPerLine) or MAX_GROUPS
+    return math.max(RF.PerLineMin(), math.min(MAX_GROUPS, math_floor(n)))
+end
+
+-- the most groups the raid size in use can hold (Edit Mode: the sample raid shown; All Sizes shows 5 groups):
+-- the lines Groups per Line makes are counted from it, so a 10-player raid's frame isn't 8 lines wide
+function RF.MaxGroups()
+    return SAMPLE_RAIDS[RF.SizeTier()] or (IsEditing() and SAMPLE_RAIDS.medium) or MAX_GROUPS
+end
+
+-- the frame's own size: the largest raid of the size in use, so its centre (where the raid grows from) stays put
 local function HolderSize()
     local db = GetDb()
     local w, h = TileSize()
     local gap, ggap = Gaps(db)
     h = h + LabelRoom()
+    local per = RF.PerLine()
+    local lines = math_ceil(RF.MaxGroups() / per)
     if Rows() then
-        return GROUP_SIZE * w + (GROUP_SIZE - 1) * gap, MAX_GROUPS * h + (MAX_GROUPS - 1) * ggap
+        local across = GROUP_SIZE * w + (GROUP_SIZE - 1) * gap
+        return lines * across + (lines - 1) * ggap, per * h + (per - 1) * ggap
     end
-    return MAX_GROUPS * w + (MAX_GROUPS - 1) * ggap, GROUP_SIZE * h + (GROUP_SIZE - 1) * gap
+    local across = GROUP_SIZE * h + (GROUP_SIZE - 1) * gap
+    return per * w + (per - 1) * ggap, lines * across + (lines - 1) * ggap
 end
 
 local function ConfigureHeader(h, w, hh, gap, ggap)
@@ -689,12 +787,19 @@ local function LayoutGroups()
     holder:SetAttribute("groupGap", ggap)
     holder:SetAttribute("labelRoom", LabelRoom())
     holder:SetAttribute("grow", Grow())
+    holder:SetAttribute("perLine", RF.PerLine())
+    holder:SetAttribute("maxGroups", RF.MaxGroups())
     for k = 1, MAX_GROUPS do
         local h = headers[k]
         if h then
             -- a header that won't show is hidden first: a visible one lays its tiles out on every change
             local show = mode == "group" and not IsEditing()
             if not show then h:Hide() end
+            -- Group, Tanks First: each group's tanks on top, the others in their order (the header
+            -- groups by the role you set, and those it doesn't list keep their place after them)
+            local tanksFirst = (db.sort or "GROUP") == "GROUPTANK"
+            h:SetAttribute("groupBy", tanksFirst and "ASSIGNEDROLE" or nil)
+            h:SetAttribute("groupingOrder", tanksFirst and "TANK" or nil)
             ConfigureHeader(h, w, hh, gap, ggap)
             h:SetShown(show)
             StyleGroupLabel(h.Label, k)
@@ -773,10 +878,13 @@ local function PlacePreview()
     local room = LabelRoom()
     local span = rows and (hh + room) or w
     local across = GROUP_SIZE * (rows and w or hh) + (GROUP_SIZE - 1) * gap
-    local total = groups * span + (groups - 1) * ggap
     -- Role and Class sorts fill rows of five in order, as the live header does
     local grow = Grow()
-    local full = MAX_GROUPS * span + (MAX_GROUPS - 1) * ggap
+    -- Groups per Line, as the live layout (LAYOUT_SNIPPET)
+    local per = RF.PerLine()
+    local lines = math_ceil(RF.MaxGroups() / per)
+    local full = per * span + (per - 1) * ggap
+    local band = lines * across + (lines - 1) * ggap
     local count = groups * GROUP_SIZE
     local order = {}
     for i = 1, count do order[i] = i end
@@ -785,7 +893,10 @@ local function PlacePreview()
         local rank = {}
         for i = 1, count do
             local s = SAMPLES[i]
-            if sort == "ROLE" then
+            if sort == "GROUPTANK" then
+                -- (each sample's own group first, its tanks on top)
+                rank[i] = math_ceil(i / GROUP_SIZE) * 10 + (s.role == "TANK" and 0 or 1)
+            elseif sort == "ROLE" then
                 rank[i] = SAMPLE_ROLE_RANK[s.role] or 4
             else
                 rank[i] = (CLASS_ORDER:find(s.class or "") or 999)
@@ -802,17 +913,21 @@ local function PlacePreview()
         if i <= count then
             local k = placeOf[i]
             local g, slot = math_ceil(k / GROUP_SIZE), (k - 1) % GROUP_SIZE
-            local offset = (g - 1) * (span + ggap) - total / 2
+            local line, j = math_floor((g - 1) / per), (g - 1) % per
+            local inLine = math.min(per, groups - line * per)
+            local total = inLine * span + (inLine - 1) * ggap
+            local offset = j * (span + ggap) - total / 2
             if grow == "DOWN" then
-                offset = (g - 1) * (span + ggap) - full / 2
+                offset = j * (span + ggap) - full / 2
             elseif grow == "UP" then
-                offset = full / 2 - span - (g - 1) * (span + ggap)
+                offset = full / 2 - span - j * (span + ggap)
             end
+            local start = -band / 2 + line * (across + ggap)
             local x, y
             if rows then
-                x, y = -across / 2 + slot * (w + gap), -offset - room
+                x, y = start + slot * (w + gap), -offset - room
             else
-                x, y = offset, across / 2 - slot * (hh + gap)
+                x, y = offset, -start - slot * (hh + gap)
             end
             f:ClearAllPoints()
             f:SetPoint("TOPLEFT", holder, "CENTER", x, y)
@@ -950,9 +1065,13 @@ end
 -- 7. REFRESH
 --------------------------------------------------
 local function Refresh()
+    -- the tiles' settings copies first: whatever called this may have changed a setting
+    RF.ForgetSettings()
     -- (a Reset Settings in Edit Mode runs this once, after its last setting: LEM:Defer)
     if LEM:Defer(Refresh) then return end
     if not holder then return end
+    -- the tiles' optional events follow a setting at once, also when a fight holds the layout back
+    for _, f in ipairs(tiles) do PF.SyncTileEvents(f) end
     if InCombatLockdown() then pendingLayout = true return end
     pendingLayout = false
     EnsureHeaders()
@@ -1035,11 +1154,7 @@ local function AuraItems(get, set, d, view)
         -- (the shared Hide Buffs, as on every other frame)
         K.HideBuffsSetting("OFF", get("hideBuffs", "OFF"), set("hideBuffs")),
         K.HideDebuffsSetting("OFF", get("hideDebuffs", "OFF"), set("hideDebuffs")),
-        { name = L["Dispel Highlight"], kind = LEM.SettingType.Dropdown, default = d.dispelHighlight or "mine",
-          values = { { text = L["Off"], value = "off", isRadio = true }, { text = L["Dispellable by Me"], value = "mine", isRadio = true },
-                     { text = L["Dispellable by the Group"], value = "all", isRadio = true } },
-          desc = L["A dispellable debuff makes the frame's border pulse in its type's colour. In the ring styles the portrait's ring pulses too."],
-          get = get("dispelHighlight", "mine"), set = set("dispelHighlight") },
+        ns.PartyFrames.DispelHighlightSetting(d.dispelHighlight or "mine", get("dispelHighlight", "mine"), set("dispelHighlight")),
         { name = L["Dispel Icons"], kind = LEM.SettingType.Dropdown, default = d.dispels, values = RAID_PLACES, generator = Place("dispels"),
           get = get("dispels"), set = set("dispels"),
           desc = L["The symbol of each debuff type you can dispel (Magic, Curse, Disease, Poison)."] },
@@ -1092,7 +1207,7 @@ local function BuildSettings()
     Section("Raid", {
         -- a warning above Raid Size: changes made on one size stay there, which players can take for
         -- settings that don't save (an Expander with no rows: a note line, kept first in its section)
-        { name = "|cffff9933" .. L["Each raid size keeps its own settings."] .. "|r",
+        { name = "|cffff9933" .. L["Pick a Raid Size to give it its own settings."] .. "|r",
           kind = LEM.SettingType.Expander, static = true, hideArrow = true,
           get = function() return true end, set = function() end },
         -- (it also picks which raid size the Size section sets; searchable as Sample Raid). All Sizes first and
@@ -1101,30 +1216,31 @@ local function BuildSettings()
           values = { { text = L["All Sizes"], value = "all", isRadio = true },
                      { text = L["Up to 10 Players"], value = "small", isRadio = true }, { text = L["Up to 25 Players"], value = "medium", isRadio = true },
                      { text = L["Up to 40 Players"], value = "large", isRadio = true } },
-          desc = L["Which raids your changes here apply to (all but Fading):\n* All Sizes: every raid size\n* A size: only raids of that size, and its sample shows"],
+          desc = L["Which raids your changes apply to:\n* All Sizes: every raid size\n* A size: only raids of that size, and its sample shows"],
           get = function() return sampleRaid end,
           set = function(_, value)
               sampleRaid = value
               Refresh()
-              -- (e_kul) the Size sliders show the picked size's own values, not the last size's
+              -- the Size sliders show the picked size's own values, not the last size's
               if holder then LEM:RefreshFrameSettings(holder) end
           end },
         -- (for columns Down / Up read as Right / Left, as on the party frames in a row)
         { name = L["Growth"], kind = LEM.SettingType.Dropdown, default = "CENTER",
           values = function()
               if not Rows() then
-                  return { { text = L["From the Middle"], value = "CENTER", isRadio = true },
+                  return { { text = L["Centre"], value = "CENTER", isRadio = true },
                            { text = L["Right"], value = "DOWN", isRadio = true }, { text = L["Left"], value = "UP", isRadio = true } }
               end
-              return { { text = L["From the Middle"], value = "CENTER", isRadio = true },
+              return { { text = L["Centre"], value = "CENTER", isRadio = true },
                        { text = L["Down"], value = "DOWN", isRadio = true }, { text = L["Up"], value = "UP", isRadio = true } }
           end,
           desc = L["Which way the raid grows as groups join. Rows grow down or up, columns right or left. The main tank frames follow rows."],
           get = get("grow", "CENTER"), set = set("grow") },
         -- ("Group Order": "Sort By" is the aura order everywhere else; found by "Sort By" too)
         { name = L["Group Order"], search = L["Sort By"], kind = LEM.SettingType.Dropdown, default = "GROUP",
-          values = { { text = L["Group"], value = "GROUP", isRadio = true }, { text = L["Role"], value = "ROLE", isRadio = true },
-                     { text = L["Class"], value = "CLASS", isRadio = true } },
+          values = { { text = L["Group"], value = "GROUP", isRadio = true },
+                     { text = L["Group, Tanks First"], value = "GROUPTANK", isRadio = true },
+                     { text = L["Role"], value = "ROLE", isRadio = true }, { text = L["Class"], value = "CLASS", isRadio = true } },
           desc = L["Group keeps each raid group together. Role and Class fill rows of five, tanks or classes first."],
           get = get("sort", "GROUP"), set = set("sort") },
         { name = L["Orientation"], search = L["Groups"], kind = LEM.SettingType.Dropdown, default = "ROWS",
@@ -1142,6 +1258,13 @@ local function BuildSettings()
         { name = L["Group Gap"], search = L["Group Spacing"], kind = LEM.SettingType.Slider, default = d.groupSpacing or 10, minValue = 0, maxValue = 60, valueStep = 1,
           get = function() Gaps(RawDb()); return get("groupSpacing", 10)() end, set = set("groupSpacing"),
           desc = L["The gap between the groups, measured between the bars."] },
+        -- (its least follows the Raid Size picked: RF.PerLineMin, read each time the dialog draws the slider)
+        setmetatable({ name = L["Groups per Line"], search = L["Groups per Row"], kind = LEM.SettingType.Slider, default = MAX_GROUPS,
+          maxValue = MAX_GROUPS, valueStep = 1,
+          get = function() return RF.PerLine() end, set = set("groupsPerLine"),
+          hidden = function() return Mode() ~= "group" end,
+          desc = L["How many groups go in a line before the next ones start a new line: below with Columns, beside with Rows. 8 keeps them in one line."] },
+          { __index = function(_, key) if key == "minValue" then return RF.PerLineMin() end end }),
         { name = L["Group Numbers"], kind = LEM.SettingType.Checkbox, default = d.groupNumbers ~= false, get = get("groupNumbers", false), set = set("groupNumbers"),
           hidden = function() return Mode() ~= "group" end },
         { name = L["Main Tank Frames"], kind = LEM.SettingType.Checkbox, default = false,
@@ -1204,8 +1327,8 @@ local function BuildSettings()
           -- (every style, Forever Style too: raid tiles are never on its plate)
           get = get("border", d.border), set = set("border") },
         -- (the main tanks follow it)
-        { name = L["Absorb Texture"], kind = LEM.SettingType.Dropdown, default = d.absorbTexture or "FlareUI Striped", values = K.BuildAbsorbValues(),
-          get = get("absorbTexture", "FlareUI Striped"), set = set("absorbTexture"),
+        { name = L["Absorb Texture"], kind = LEM.SettingType.Dropdown, default = d.absorbTexture or "FlareUI Shield", values = K.BuildAbsorbValues(),
+          get = get("absorbTexture", "FlareUI Shield"), set = set("absorbTexture"),
           desc = L["The texture of the shield (absorb) over the health bar."] },
         -- (main tanks follow it)
         K.BgOpacitySetting(K.BAR_BG_OPACITY, get("bgOpacity", K.BAR_BG_OPACITY), set("bgOpacity")),
@@ -1280,9 +1403,10 @@ local function BuildTankSettings()
         { name = L["Tank Targets"], kind = LEM.SettingType.Dropdown, default = "OFF",
           values = { { text = L["Off"], value = "OFF", isRadio = true },
                      { text = L["Below the Frame"], value = "BOTTOM", isRadio = true },
-                     { text = L["Right of the Frame"], value = "RIGHT", isRadio = true } },
+                     { text = L["Right of the Frame"], value = "RIGHT", isRadio = true },
+                     { text = L["Left of the Frame"], value = "LEFT", isRadio = true } },
           get = get("tankTargets", "OFF"), set = set("tankTargets"),
-          desc = L["What each main tank is targeting, in a small frame below or right of theirs."] },
+          desc = L["What each main tank is targeting, in a small frame under theirs or beside it."] },
         -- (as Party Targets) 0 = follow the tank's frame
         { name = L["Target Frame Width"], kind = LEM.SettingType.Slider, default = 0, minValue = 0, maxValue = 240, valueStep = 1,
           formatter = function(value) return value == 0 and L["Auto"] or value end,
@@ -1322,6 +1446,23 @@ local function ForTiles(fn)
     end
 end
 
+-- The roster pass for one tile. Another player behind its unit (or one whose GUID can't be read, or a
+-- tile never drawn for anyone): drawn in full. The same player: only what a roster change can bring
+-- them (leader or assistant, role, and the threat flash and power bar that follow the role); the rest
+-- has unit events of its own. full: after a loading screen, every tile in full.
+function RF.RosterTile(f, burstStart, full)
+    local drawn = f.paintedGUID
+    local guid = drawn and UnitGUID(f.fuiUnit)
+    local same = drawn and canaccessvalue(guid) and guid == drawn or false
+    -- handed this unit since the burst began: already drawn in full (SetTileUnit)
+    if same and f.unitSetAt and f.unitSetAt >= burstStart then return end
+    if full or not same then Tile.UpdateAll(f) return end
+    Tile.UpdateLeader(f)
+    Tile.UpdateRole(f)
+    Tile.UpdateThreat(f)
+    Tile.UpdatePower(f)
+end
+
 function RF:OnGlobalEvent(event, ...)
     if event == "PLAYER_REGEN_ENABLED" then
         if pendingLayout then Refresh() end
@@ -1334,25 +1475,23 @@ function RF:OnGlobalEvent(event, ...)
         local tier = RF.SizeTier()
         if RF.lastTier ~= tier then
             RF.lastTier = tier
+            RF.ForgetSettings()   -- (the copies hold the last size's values)
             local db = GetDb()
             -- (the first size seen too: at login the group may not be known yet when the frames are laid out)
             if db and db.sizes and next(db.sizes) then Refresh() end
         end
-        -- one pass for a burst (a raid forming); tiles the headers gave a new unit since it began
-        -- were already drawn in full (SetTileUnit)
+        -- a loading screen: every tile drawn in full in the pass
+        if event == "PLAYER_ENTERING_WORLD" then RF.rosterFull = true end
+        -- one pass for a burst (a raid forming)
         if not rosterPending then
             rosterPending = true
             local burstStart = GetTime()
             C_Timer.After(0.2, function()
                 rosterPending = false
+                local full = RF.rosterFull
+                RF.rosterFull = nil
                 if IsEditing() then return end
-                ForTiles(function(f)
-                    -- ... and still for the same player: somebody else can have moved behind the
-                    -- same unit since
-                    local drawn = f.unitSetAt and f.unitSetAt >= burstStart and f.paintedGUID
-                    local guid = drawn and UnitGUID(f.fuiUnit)
-                    if not (drawn and canaccessvalue(guid) and guid == drawn) then Tile.UpdateAll(f) end
-                end)
+                ForTiles(function(f) RF.RosterTile(f, burstStart, full) end)
             end)
         end
         return
@@ -1406,13 +1545,7 @@ local function StartRangeTicker()
             if f.fuiUnit and f:IsVisible() then Tile.UpdateRange(f) end
         end
     end)
-    -- Tank Targets: a tank's target has no event of its own
-    C_Timer.NewTicker(0.3, function()
-        if TT.Place() == "OFF" then return end
-        for _, t in ipairs(TT.frames) do
-            if t:IsVisible() then TT.Update(t) end
-        end
-    end)
+    -- (Tank Targets' own re-read starts and stops with its layout: TT.SetTicking)
 end
 
 -- Edit Mode: the party and raid frames overlap, so the party goes a strata above (everything else here
@@ -1500,9 +1633,9 @@ function RF:Init()
     Refresh()
 
     LEM:AddFrame(holder, Mover("layouts"), DEFAULT_POSITION, "FlareUI Raid Frames")
-    LEM:AddFrameSettings(holder, BuildSettings())
+    LEM:AddFrameSettings(holder, function() return BuildSettings() end)
     LEM:AddFrame(tankHolder, Mover("tankLayouts"), TANK_DEFAULT_POSITION, "FlareUI Main Tanks")
-    LEM:AddFrameSettings(tankHolder, BuildTankSettings())
+    LEM:AddFrameSettings(tankHolder, function() return BuildTankSettings() end)
     HideBlizzardRaid()
 
     for _, event in ipairs(GLOBAL_EVENTS) do self:RegisterEvent(event, "OnGlobalEvent") end

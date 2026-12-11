@@ -148,7 +148,7 @@ local STATUS_COMBAT  = { 1.0, 0.22, 0.18 }
 -- seconds each way (the ring art is copied in grey, coloured, over the art)
 local STATUS_PULSE   = { 0.12, 0.55, 1.2 }
 -- in a fight (combat or threat) the pulse never fades below 0.3, so the ring stays red; as the fight
--- starts it flares first: FLARE_COUNT quick bright beats, then the steady pulse (Sorgrum)
+-- starts it flares first: FLARE_COUNT quick bright beats, then the steady pulse
 -- STRIP: Forever Style, your own name box in a fight, pulsing with the ring: a hostile unit's colour there
 -- (UnitSelectionColor's red)
 local FIGHT_PULSE = { 0.3, 0.6, 1.2, FLARE = { 0.3, 0.95, 0.2 }, FLARE_COUNT = 2, STRIP = { 1, 0, 0 } }
@@ -400,7 +400,7 @@ Ring.STYLE_SETUP = {
                 width = 120,
             },
             focustarget = {
-                absorbTexture = "FlareUI Striped",
+                absorbTexture = "FlareUI Shield",
                 barEdgeGlow = true,
                 barText = {
                     health = {
@@ -503,7 +503,7 @@ Ring.STYLE_SETUP = {
                 width = 200,
             },
             targettarget = {
-                absorbTexture = "FlareUI Striped",
+                absorbTexture = "FlareUI Shield",
                 barEdgeGlow = true,
                 barText = {
                     health = {
@@ -665,7 +665,7 @@ Ring.STYLE_SETUP = {
                 width = 146,
             },
             focustarget = {
-                absorbTexture = "FlareUI Striped",
+                absorbTexture = "FlareUI Shield",
                 barEdgeGlow = true,
                 barText = {
                     health = {
@@ -769,7 +769,7 @@ Ring.STYLE_SETUP = {
                 width = 200,
             },
             targettarget = {
-                absorbTexture = "FlareUI Striped",
+                absorbTexture = "FlareUI Shield",
                 barEdgeGlow = true,
                 barText = {
                     health = {
@@ -2984,7 +2984,7 @@ function Ring.PetDefaults(unit)
         -- the pet's own height (Ring.PET_RING_HEIGHT), the target-of frames half the player's
         height = unit == "pet" and Ring.PET_RING_HEIGHT or math.floor(player.height * PET_SHARE + 0.5),
         powerHeight = math.floor(player.powerHeight * PET_SHARE + 0.5), healthText = "percent", showLevel = unit == "pet",
-        powerText = "value", texture = "FlareUI Dark", border = player.border, absorbTexture = "FlareUI Striped",
+        powerText = "value", texture = "FlareUI Dark", border = player.border, absorbTexture = "FlareUI Shield",
         buffs = "OFF", debuffs = "OFF", auraSize = 12, castbar = false,
         -- Mirror Bars on for the target-of frames, in every style
         mirror = unit ~= "pet" or nil,

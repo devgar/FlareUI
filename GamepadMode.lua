@@ -23,7 +23,7 @@ local function CheckSwitched(on)
     -- still here a moment later: the switch did not go through
     C_Timer.After(1, function()
         if ns.IsGamepadUI() ~= on then
-            print("|cffff9900FlareUI:|r " .. L["The switch did not go through. Use Blizzard's Settings > Gamepad > Enable Gamepad UI."])
+            ns.Print(L["The switch did not go through. Use Blizzard's Settings > Gamepad > Enable Gamepad UI."])
         end
     end)
 end
@@ -31,7 +31,7 @@ end
 -- The pad's yes: the client allows this from a controller press, not a mouse click
 local function SetGamepadMode(on)
     if InCombatLockdown() then
-        print("|cffff9900FlareUI:|r " .. L["Gamepad mode cannot be switched in combat."])
+        ns.Print(L["Gamepad Mode can't be switched in combat."])
         return
     end
     SetCVar(CVAR, on and GAMEPAD or MKB)
@@ -162,7 +162,7 @@ ns.Dialogs["FLAREUI_GAMEPAD_OFF"] = {
 -- /fui pad
 function ns.ToggleGamepadMode()
     if InCombatLockdown() then
-        print("|cffff9900FlareUI:|r " .. L["Gamepad mode cannot be switched in combat."])
+        ns.Print(L["Gamepad Mode can't be switched in combat."])
         return
     end
     ns.ShowDialog(ns.IsGamepadUI() and "FLAREUI_GAMEPAD_OFF" or "FLAREUI_GAMEPAD_ON")
@@ -173,33 +173,74 @@ end
 --------------------------------------------------
 local function Offer()
     if declined or ns.IsGamepadUI() or ns.AnyDialogShown() or ns.OtherControllerAddon() then return end
-    if not ns.db.profile.tweaks.gamepadPrompt then return end   -- Quality of Life's Gamepad mode prompt
+    -- Quality of Life's Gamepad Mode Prompt, only while Quality of Life is on
+    local qol = ns.db.profile.tweaks
+    if not (qol.enabled and qol.gamepadPrompt) then return end
     if InCombatLockdown() then pendingOffer = true return end
     ns.ShowDialog("FLAREUI_GAMEPAD_ON")
 end
 
 --------------------------------------------------
+-- FADING A BLIZZARD WINDOW IN THE GAMEPAD UI
+-- Any property FlareUI writes on a window the controller can focus (SetAlpha, SetScale, Hide) taints its
+-- focus, and closing it later is refused ("Interface action failed"). A looping Alpha animation on
+-- FlareUI's own frame, aimed at the window, fades it without touching it.
+-- alpha nil stops the fade and the window's own alpha shows again.
+--------------------------------------------------
+ns.blizzardFades = setmetatable({}, { __mode = "k" })
+function ns.FadeBlizzard(region, alpha)
+    local fade = ns.blizzardFades[region]
+    if alpha == nil then
+        if fade then fade.group:Stop() fade.alpha = nil end
+        return
+    end
+    if not fade then
+        ns.blizzardFadeOwner = ns.blizzardFadeOwner or CreateFrame("Frame")
+        local group = ns.blizzardFadeOwner:CreateAnimationGroup()
+        local anim = group:CreateAnimation("Alpha")
+        anim:SetTarget(region)
+        anim:SetDuration(3600)
+        group:SetLooping("REPEAT")
+        fade = { group = group, anim = anim }
+        ns.blizzardFades[region] = fade
+    end
+    if fade.alpha == alpha and fade.group:IsPlaying() then return end
+    fade.alpha = alpha
+    fade.anim:SetFromAlpha(alpha)
+    fade.anim:SetToAlpha(alpha)
+    if fade.group:IsPlaying() then fade.group:Restart() else fade.group:Play() end
+end
+
+--------------------------------------------------
 -- 5. RUMBLE
 -- Quality of Life > Controller: the controller rumbles for alerts (the same events as Alert Sounds)
--- and briefly when a spell lights up (Blizzard's action bar proc glow). Only while the controller is
+-- and briefly when a spell lights up (Blizzard's action bar proc glow); also, each its own choice, when you
+-- lose control of your character and on whispers. Only while the controller is
 -- what you play with: the Gamepad UI, or a controller press last. A pulse is the vibration sent
--- again every tenth of a second for its length, then stopped.
+-- again every quarter second for its length, then stopped. Not while a controller addon is loaded.
 --------------------------------------------------
 local RUMBLE_ALERTS = { READY_CHECK = true, CONFIRM_SUMMON = true, RESURRECT_REQUEST = true,
                         PARTY_INVITE_REQUEST = true, LFG_PROPOSAL_SHOW = true }
 local PROC_GAP = 1          -- seconds between two proc rumbles
-local pulseTicker, lastProc = nil, 0
+local WHISPER_GAP = 2       -- seconds between two whisper rumbles (a chatty friend)
+-- A rumble fades by itself after about a second; sent again every quarter second it holds
+local PULSE_STEP = 0.25
+local pulseTicker, lastProc, lastWhisper = nil, 0, 0
 
+-- (a controller addon rumbles too: one's stop would cut the other's pulse short, so FlareUI steps aside;
+-- and Rumble is a Quality of Life option: off with it, like every other helper there)
 local function PadInUse()
-    return ns.IsGamepadUI() or padActive == true
+    local qol = ns.db and ns.db.profile.tweaks
+    if not (qol and qol.enabled) then return false end
+    return (ns.IsGamepadUI() or padActive == true) and not ns.OtherControllerAddon()
 end
 
 local function Pulse(kind, strength, seconds)
     if not (C_GamePad and C_GamePad.SetVibration) or not PadInUse() then return end
     if pulseTicker then pulseTicker:Cancel() end
-    local left = math.max(1, math.floor(seconds * 10 + 0.5))
+    local left = math.max(1, math.floor(seconds / PULSE_STEP + 0.5))
     C_GamePad.SetVibration(kind, strength)
-    pulseTicker = C_Timer.NewTicker(0.1, function(self)
+    pulseTicker = C_Timer.NewTicker(PULSE_STEP, function(self)
         left = left - 1
         if left <= 0 then
             self:Cancel()
@@ -228,6 +269,11 @@ rumble:RegisterEvent("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW")
 -- button. A proc raising both rumbles once (PROC_GAP).
 rumble:RegisterEvent("SPELL_ACTIVATION_OVERLAY_SHOW")
 rumble:RegisterEvent("PLAYER_LOGIN")
+-- Your own loss of control (stun, fear, silence...) and whispers.
+-- The unit event filters to the player, so the unit token is never compared.
+pcall(rumble.RegisterUnitEvent, rumble, "LOSS_OF_CONTROL_ADDED", "player")
+pcall(rumble.RegisterEvent, rumble, "CHAT_MSG_WHISPER")
+pcall(rumble.RegisterEvent, rumble, "CHAT_MSG_BN_WHISPER")
 
 -- Clearcasting and its kin raise no proc alert in Forever: the spells they make free just cost
 -- nothing while the buff lasts. A spell's cost is never secret.
@@ -296,14 +342,35 @@ function PC.OnEvent(_, event, unit)
     PC.queued = true
     C_Timer.After(0, PC.Check)
 end
+-- Listens only while Rumble on Procs is on: the switch and a profile change call this again
+function PC.Refresh()
+    local frame = PC.frame
+    if not frame then return end
+    local db = ns.db and ns.db.profile.tweaks
+    local on = (db and db.enabled and db.rumbleProcs) and true or false
+    if on == PC.listening then return end
+    PC.listening = on
+    if on then
+        for _, event in ipairs(PC.EVENTS) do
+            if event == "UNIT_AURA" then frame:RegisterUnitEvent(event, "player") else frame:RegisterEvent(event) end
+        end
+    else
+        frame:UnregisterAllEvents()
+    end
+end
 -- Only the classes with such a proc listen
 function PC.Start()
     local _, class = UnitClass("player")
     PC.watch = PC.WATCH[class]
     if not PC.watch or PC.frame then return end
     PC.frame = CreateFrame("Frame")
-    for _, event in ipairs(PC.EVENTS) do PC.frame:RegisterEvent(event) end
     PC.frame:SetScript("OnEvent", PC.OnEvent)
+    PC.Refresh()
+    if ns.db and ns.db.RegisterCallback then
+        pcall(ns.db.RegisterCallback, PC, "OnProfileChanged", PC.Refresh)
+        pcall(ns.db.RegisterCallback, PC, "OnProfileCopied", PC.Refresh)
+        pcall(ns.db.RegisterCallback, PC, "OnProfileReset", PC.Refresh)
+    end
 end
 rumble:SetScript("OnEvent", function(_, event, arg1)
     local db = ns.db and ns.db.profile.tweaks
@@ -313,6 +380,17 @@ rumble:SetScript("OnEvent", function(_, event, arg1)
         return
     end
     if event == "PLAYER_LOGIN" then ns.ProcCost.Start() return end
+    if event == "LOSS_OF_CONTROL_ADDED" then
+        if db.rumbleControl then Pulse("Low", 1, 0.4) end
+        return
+    end
+    if event == "CHAT_MSG_WHISPER" or event == "CHAT_MSG_BN_WHISPER" then
+        if db.rumbleWhispers and GetTime() - lastWhisper >= WHISPER_GAP then
+            lastWhisper = GetTime()
+            Pulse("High", 0.7, 0.25)
+        end
+        return
+    end
     if not db.rumbleAlerts then return end
     -- not for the ready check you started yourself
     if event == "READY_CHECK" and canaccessvalue(arg1) and arg1 and UnitIsUnit("player", arg1) then return end
@@ -333,7 +411,12 @@ f:SetScript("OnEvent", function(self, event, arg1)
         if isInitialLogin then
             C_Timer.After(2, function()
                 local version = C_AddOns.GetAddOnMetadata(addonName, "Version") or ""
-                print(("|cff00ccffFlareUI|r " .. L["%s by |cffb39ddbMalkkav|r. Type |cffffff00/fui|r for settings."]):format(version))
+                -- the Gamepad UI has no keyboard: the game menu's FlareUI button, while it's there
+                local escButton = ns.db and ns.db.global and ns.db.global.escMenuButton
+                local line = ns.IsGamepadUI() and escButton
+                    and L["%s by |cffb39ddbMalkkav|r. Open its settings from the game menu (|cffffff00Esc > FlareUI|r)."]
+                    or L["%s by |cffb39ddbMalkkav|r. Type |cffffff00/fui|r for settings."]
+                print(("|cff00ccffFlareUI|r " .. line):format(version))
             end)
         end
         if not ns.IsGamepadUI() then

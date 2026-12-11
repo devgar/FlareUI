@@ -1,0 +1,1622 @@
+local _, ns = ...
+local L = ns.L
+
+--------------------------------------------------
+-- FLAREUI'S OWN ACTION BARS (bars 1-8) AND GRYPHONS
+-- Part of the Action Bars module. Bars 1-8 are FlareUI's own frames on LibActionButton-1.0 (BSD, unmodified,
+-- Libs/LibActionButton-1.0); Blizzard's bars 1-8 are parked out of sight under FlareUI's hidden parent
+-- (Core.lua ns.HideFrameSecurely), and its stance, pet, possess, vehicle and extra bars stay Blizzard's.
+--
+-- The switch must go unnoticed: each Edit Mode layout's position, size and settings of
+-- Blizzard's bars and gryphons are copied once, the first time that layout is seen (Seed), so the bars come up
+-- where they were, as they were. From then on they are set in their own Edit Mode dialogs, with Blizzard's rows
+-- under Blizzard's own names, in Blizzard's order.
+--
+-- Keybinds: the binds stay on Blizzard's own commands (ACTIONBUTTON1 ...). A key press runs
+-- Blizzard's binding, which clicks Blizzard's hidden button: cast on key down and hold to keep casting stay the
+-- game's own. So that the hidden button casts what ours shows, bar 1's page is decided once (a secure state driver,
+-- Paging) and written onto both. Ours only show the key and the pressed look.
+--
+-- Not with the Gamepad UI (Blizzard's own bars come back there), nor with another action bar addon.
+--------------------------------------------------
+local LAB = LibStub("LibActionButton-1.0", true)
+local LEM = LibStub("FlareEditMode")
+
+ns.OwnBars = ns.OwnBars or {}
+local OB = ns.OwnBars
+
+OB.SIZE = 45            -- a Blizzard bar button's side (ActionButtonTemplate)
+OB.MIN_PAD = 2          -- Blizzard's smallest Icon Padding (ActionBarMixin minButtonPadding): its dividers fit that gap only
+OB.PAD_FLOOR = -10      -- FlareUI's bars go down to -10: at 0 the frames still leave a gap
+OB.BUTTON_SCALE = 111   -- Button Scale's default, in % (ActionBars.lua BUTTON_SCALE)
+OB.STATES = 40          -- bar 1's pages (the game's vehicle / override / temporary bars sit in the 30s on Forever)
+OB.PAGED_STATES = 15    -- bars 2-8's pages: every page Paging can pick (the last bar, 8, is page 15)
+OB.CAP_LEVEL = 501      -- the gryphons over the keybind text (as ActionBars.RaiseEndCaps did for Blizzard's)
+-- bars that overlap stack in order, bar 1 on top: each bar its own frame level, 20 apart
+-- (LibActionButton's highlight sits 10 over its button), all under the keybind text (500)
+OB.LEVEL_STEP = 20
+function OB.BarLevel(n) return OB.LEVEL_STEP * (#OB.BARS + 1 - n) end
+
+-- bar key, Blizzard's bar, its page when the bar has none of its own (bar 1 pages), Edit Mode index
+OB.BARS = {
+    { key = "bar1", n = 1, blizz = "MainActionBar",       prefix = "ActionButton",              page = 1,  main = true },
+    { key = "bar2", n = 2, blizz = "MultiBarBottomLeft",  prefix = "MultiBarBottomLeftButton",  page = 6 },
+    { key = "bar3", n = 3, blizz = "MultiBarBottomRight", prefix = "MultiBarBottomRightButton", page = 5 },
+    { key = "bar4", n = 4, blizz = "MultiBarRight",       prefix = "MultiBarRightButton",       page = 3 },
+    { key = "bar5", n = 5, blizz = "MultiBarLeft",        prefix = "MultiBarLeftButton",        page = 4 },
+    { key = "bar6", n = 6, blizz = "MultiBar5",           prefix = "MultiBar5Button",           page = 13 },
+    { key = "bar7", n = 7, blizz = "MultiBar6",           prefix = "MultiBar6Button",           page = 14 },
+    { key = "bar8", n = 8, blizz = "MultiBar7",           prefix = "MultiBar7Button",           page = 15 },
+}
+OB.BY_KEY = {}
+for _, def in ipairs(OB.BARS) do OB.BY_KEY[def.key] = def end
+
+-- other action bar addons own the bars: FlareUI's stay away (the list and their switches: Compat.lua, part "actionbars")
+-- LibActionButton calls these as globals; Forever defines them only with its deprecation fallbacks on
+-- (Blizzard_DeprecatedActionBar): without them, Blizzard's bars stay
+OB.LAB_GLOBALS = { "HasAction", "IsUsableAction", "GetActionTexture", "IsActionInRange", "GetActionCount", "IsCurrentAction" }
+
+OB.holders, OB.buttons, OB.byTwin = {}, {}, {}
+
+--------------------------------------------------
+-- 1. WHEN
+--------------------------------------------------
+local function GetDb()
+    return ns.db and ns.db.profile and ns.db.profile.actionbars
+end
+OB.GetDb = GetDb
+
+-- the addon whose bars are in use (its title), or nil
+function OB.OtherAddon()
+    return ns.Compat and ns.Compat.Owner("actionbars") or nil
+end
+
+-- FlareUI's bars for this session: decided once, when they are built (a reload switches)
+function OB.Wanted()
+    local db = GetDb()
+    if not (LAB and db and db.enabled) then return false end
+    if InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled() then return false end
+    if OB.OtherAddon() then return false end
+    for _, name in ipairs(OB.LAB_GLOBALS) do
+        if type(_G[name]) ~= "function" then return false end
+    end
+    return true
+end
+
+function OB.Active() return OB.built == true end
+
+-- a bar's 12 buttons (FlareUI's), or nil while Blizzard's bars are in use
+function OB.Buttons(key)
+    return OB.built and OB.buttons[key] or nil
+end
+
+function OB.Holder(key)
+    return OB.built and OB.holders[key] or nil
+end
+
+--------------------------------------------------
+-- 2. SETTINGS, PER EDIT MODE LAYOUT
+-- Each layout keeps every bar's and gryphon's spot and settings (actionbars.ownLayouts, a layout with none of its own
+-- reads the profile's home layout's: ProfileLayout.lua). Blizzard's values are copied once per layout (Seed).
+--------------------------------------------------
+function OB.Store(layoutName)
+    local db = GetDb()
+    if not db then return nil end
+    layoutName = layoutName or LEM:GetActiveLayoutName() or "Modern"
+    db.ownLayouts = db.ownLayouts or {}
+    return ns.LayoutHome(db.ownLayouts, layoutName)
+end
+
+-- Blizzard's defaults for a bar with nothing copied (EditModePresetLayouts: Modern)
+function OB.Defaults(def)
+    if def.small and OB.Small then return OB.Small.Defaults(def) end   -- (the stance, pet and possess bars: ActionBarsSmall.lua)
+    local vertical = def.key == "bar4" or def.key == "bar5"
+    return { horizontal = not vertical, rows = 1, icons = 12, size = 100, padding = OB.MIN_PAD, hideArt = not def.main,
+             hideScroll = false, alwaysShow = true }
+end
+
+function OB.Settings(def, layoutName)
+    local store = OB.Store(layoutName)
+    local s = store and store[def.key]
+    if type(s) ~= "table" then s = OB.Defaults(def) end
+    return s
+end
+
+-- the point of a rect (in UIParent's units) and its offset from the same point of UIParent
+function OB.PointOffset(point, left, bottom, width, height)
+    local pw, ph = UIParent:GetSize()
+    local x, y
+    if point:find("LEFT") then x = left elseif point:find("RIGHT") then x = left + width - pw
+    else x = left + width / 2 - pw / 2 end
+    if point:find("BOTTOM") then y = bottom elseif point:find("TOP") then y = bottom + height - ph
+    else y = bottom + height / 2 - ph / 2 end
+    return x, y
+end
+
+-- a frame's rect in UIParent's units, or nil
+local function ScreenRect(frame)
+    if not (frame and frame.GetRect) then return nil end
+    local ok, left, bottom, width, height = pcall(frame.GetRect, frame)
+    if not (ok and type(left) == "number" and type(width) == "number" and width > 0) then return nil end
+    local k = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    return left * k, bottom * k, width * k, height * k
+end
+
+local function SettingBool(bar, setting)
+    if not (setting and bar.GetSettingValueBool) then return nil end
+    local ok, value = pcall(bar.GetSettingValueBool, bar, setting)
+    if ok and type(value) == "boolean" then return value end
+end
+
+-- Blizzard's bar as it stands now (Edit Mode has applied the active layout to it, parked or not)
+function OB.ReadBlizzard(def)
+    local bar = _G[def.blizz]
+    if not bar then return nil end
+    local s = OB.Defaults(def)
+    if bar.isHorizontal ~= nil then s.horizontal = bar.isHorizontal and true or false end
+    if type(bar.numRows) == "number" then s.rows = bar.numRows end
+    if type(bar.numButtonsShowable) == "number" then s.icons = bar.numButtonsShowable end
+    if type(bar.buttonPadding) == "number" then s.padding = math.max(OB.PAD_FLOOR, bar.buttonPadding) end
+    local first = bar.actionButtons and bar.actionButtons[1]
+    if first and first.container then s.size = math.floor(first.container:GetScale() * 100 + 0.5) end
+    -- (Blizzard's other bars have no art: theirs start without it)
+    if def.main then s.hideArt = bar.hideBarArt and true or false else s.hideArt = true end
+    if type(bar.visibility) == "string" then s.visible = bar.visibility end
+    local E = Enum.EditModeActionBarSetting
+    local always = E and SettingBool(bar, E.AlwaysShowButtons)
+    if always ~= nil then s.alwaysShow = always end
+    if def.main then
+        local scroll = E and SettingBool(bar, E.HideBarScrolling)
+        if scroll ~= nil then s.hideScroll = scroll end
+    end
+    local left, bottom, width, height = ScreenRect(bar)
+    if left then
+        local point = bar:GetPoint(1)
+        if type(point) ~= "string" or point == "" then point = "CENTER" end
+        s.point = point
+        s.x, s.y = OB.PointOffset(point, left, bottom, width, height)
+    end
+    return s
+end
+
+-- a gryphon (each is its own Edit Mode system on Forever): its art's place and size, and Hidden
+OB.CAPS = { { key = "capLeft", cap = "LeftEndCap", side = "Left" }, { key = "capRight", cap = "RightEndCap", side = "Right" } }
+function OB.ReadCap(c)
+    local caps = _G.MainActionBar and _G.MainActionBar.EndCaps
+    local cap = caps and caps[c.cap]
+    if not cap then return nil end
+    local art = cap.Texture or cap
+    local left, bottom, width, height = ScreenRect(art)
+    if not left then return nil end
+    local s = { point = "BOTTOMLEFT", w = width, h = height }
+    s.x, s.y = OB.PointOffset("BOTTOMLEFT", left, bottom, width, height)
+    local E = Enum.EditModeMainActionBarEndCapSetting
+    local hidden = E and SettingBool(cap, E.Hidden)
+    s.hidden = hidden or false
+    return s
+end
+
+-- A NEW PLAYER'S BARS: a fresh install (global.ownBarsNew, Core.lua) starts every layout on
+-- FlareUI's own layout, not on Blizzard's bars: nothing to keep unnoticed there. Every spot is from the
+-- screen's bottom centre, so it fits any screen. Bars 2-8 still show only when switched on in Options > Action Bars.
+-- An account that used FlareUI before keeps the copy of its Blizzard bars (the switch goes unnoticed).
+local function NewBar(icons, size, padding, y, extra)
+    local s = { alwaysShow = true, hideArt = true, hideScroll = false, horizontal = true, rows = 1, icons = icons,
+                size = size, padding = padding, point = "BOTTOM", x = 0, y = y }
+    for k, v in pairs(extra or {}) do s[k] = v end
+    return s
+end
+OB.NEW_LAYOUT = {
+    bar1 = NewBar(9, 90, -2, 37, { buttonScale = 100, hideScroll = true, visible = "Always" }),
+    bar2 = NewBar(9, 90, -2, -1, { buttonScale = 100 }),
+    bar3 = NewBar(10, 70, -2, 76, { buttonScale = 100, x = 1 }),
+    bar4 = NewBar(12, 100, 2, 146),
+    bar5 = NewBar(12, 100, 2, 194),
+    bar6 = NewBar(12, 100, 2, 242),
+    bar7 = NewBar(12, 100, 2, 290),
+    bar8 = NewBar(12, 100, 2, 338),
+    capLeft  = { point = "BOTTOM", x = -205, y = -1, w = 154, h = 95, scale = 110 },
+    capRight = { point = "BOTTOM", x = 205, y = -1, w = 154, h = 95, scale = 110 },
+    stance  = { horizontal = true, rows = 1, size = 70, padding = 1, point = "BOTTOM", x = -39, y = 107 },
+    possess = { horizontal = true, rows = 1, size = 70, padding = 2, point = "BOTTOM", x = 127, y = 108 },
+    pet     = { horizontal = true, rows = 2, size = 100, padding = -1, point = "BOTTOM", x = -450, y = -3 },
+    -- (at the screen's bottom left of centre, on the pet bar's spot: the two never show together)
+    totem   = { horizontal = true, rows = 1, size = 100, padding = 2, point = "BOTTOM", x = -448, y = 0 },
+}
+function OB.NewPlayer()
+    local g = ns.db and ns.db.global
+    return g and g.ownBarsNew == true or false
+end
+-- the new player's copy of a bar's or gryphon's spot, or nil
+function OB.NewSpot(key)
+    local s = OB.NewPlayer() and OB.NEW_LAYOUT[key]
+    if not s then return nil end
+    local copy = {}
+    for k, v in pairs(s) do copy[k] = v end
+    return copy
+end
+
+-- the first time a layout is seen, Blizzard's bars and gryphons are copied into it (only with the layout's name
+-- known: Blizzard's bars then stand as that layout has them); a new player's come from OB.NEW_LAYOUT
+function OB.Seed(layoutName)
+    layoutName = layoutName or LEM:GetActiveLayoutName()
+    if not layoutName then return end
+    local store = OB.Store(layoutName)
+    if not store then return end
+    -- every bar has Hide Bar Art: bars 2-8 saved before it had no art, and keep none
+    local db = GetDb()
+    if db and type(db.ownLayouts) == "table" and not db.ownArtAll then
+        for _, layout in pairs(db.ownLayouts) do
+            for _, def in ipairs(OB.BARS) do
+                local s = type(layout) == "table" and not def.main and rawget(layout, def.key)
+                if type(s) == "table" then s.hideArt = true end
+            end
+        end
+        db.ownArtAll = true
+    end
+    for _, def in ipairs(OB.BARS) do
+        if rawget(store, def.key) == nil then
+            local s = OB.NewSpot(def.key) or OB.ReadBlizzard(def)
+            if s and s.point then store[def.key] = s end
+        end
+    end
+    -- bars 2-8 have no Bar Visible: Fading does it. Blizzard's choice (copied above, or saved before)
+    -- comes over as Fading's Visibility: In Combat as In Combat, Hidden as Never. Fading has no "out of combat", so
+    -- Out of Combat becomes Always
+    for _, def in ipairs(OB.BARS) do
+        local s = not def.main and rawget(store, def.key)
+        if type(s) == "table" and s.visible ~= nil then
+            local show = OB.VISIBLE_TO_FADING[s.visible]
+            if show then OB.FadingShow(def.key, show) end
+            s.visible = nil
+        end
+    end
+    for _, c in ipairs(OB.CAPS) do
+        if rawget(store, c.key) == nil then
+            local s = OB.NewSpot(c.key) or OB.ReadCap(c)
+            if s then store[c.key] = s end
+        end
+        local s = rawget(store, c.key)
+        if type(s) == "table" and s.hidden ~= nil then
+            if s.hidden then OB.FadingShow(c.key, "never") end
+            s.hidden = nil
+        end
+    end
+    if OB.Small then OB.Small.Seed(layoutName) end
+end
+
+-- the gryphons have no Hidden switch and bars 2-8 no Bar Visible: Fading's Visibility does both.
+-- Blizzard's choice comes over into it, unless the player already picked something else there (or grouped it)
+OB.VISIBLE_TO_FADING = { InCombat = "combat", Hidden = "never" }
+function OB.FadingShow(key, value)
+    local V = ns.Visibility
+    if not (V and V.GetShow and V.SetShow) then return end
+    local show = V:GetShow(key)
+    local grouped = V.GetGroup and (V:GetGroup(key) or 0) > 0
+    if not grouped and (show == nil or show == "always") then V:SetShow(key, value) end
+end
+
+--------------------------------------------------
+-- 3. BUILDING
+--------------------------------------------------
+-- LibActionButton's look: FlareUI's own fonts and colours go on afterwards (ActionBars.lua)
+local function ButtonConfig(def, i)
+    return {
+        outOfRangeColoring = "button",
+        tooltip = "enabled",
+        showGrid = true,
+        colors = { range = { 0.8, 0.1, 0.1 }, mana = { 0.5, 0.5, 1.0 } },
+        hideElements = { macro = false, hotkey = false, equipped = false, border = false, borderIfEmpty = false },
+        keyBoundTarget = def.command and (def.command .. i) or false,
+        keyBoundClickButton = "LeftButton",
+        flyoutDirection = "UP",   -- (per bar shape and screen side: OB.FlyoutDirection, in Layout)
+        -- as Blizzard's buttons: the cast and channel animations, and the game drives the checked look
+        spellCastVFX = true,
+        actionButtonUI = true,
+        text = {
+            hotkey = { font = { font = false, size = 14, flags = "OUTLINE" }, color = { 0.75, 0.75, 0.75 },
+                position = { anchor = "TOPRIGHT", relAnchor = "TOPRIGHT", offsetX = -2, offsetY = -4 }, justifyH = "RIGHT" },
+            count = { font = { font = false, size = 16, flags = "OUTLINE" }, color = { 1, 1, 1 },
+                position = { anchor = "BOTTOMRIGHT", relAnchor = "BOTTOMRIGHT", offsetX = -2, offsetY = 4 }, justifyH = "RIGHT" },
+            macro = { font = { font = false, size = 10, flags = "OUTLINE" }, color = { 1, 1, 1 },
+                position = { anchor = "BOTTOM", relAnchor = "BOTTOM", offsetX = 0, offsetY = 2 }, justifyH = "CENTER" },
+        },
+    }
+end
+OB.ButtonConfig = ButtonConfig
+
+-- Lock Action Bars (Options > Action Bars): a drag pulls a spell off only with the pickup key (Shift), as on Blizzard's
+-- buttons. LibActionButton reads its "buttonlock" attribute (set out of combat; a change in a fight waits)
+function OB.Locked()
+    local ok, locked = pcall(function() return Settings and Settings.GetValue and Settings.GetValue("lockActionBars") end)
+    if ok and locked ~= nil then return locked and true or false end
+    return GetCVarBool and GetCVarBool("lockActionBars") or false
+end
+
+function OB.UpdateLock()
+    if not OB.built then return end
+    if InCombatLockdown() then OB.lockPending = true return end
+    OB.lockPending = nil
+    local locked = OB.Locked()
+    for _, def in ipairs(OB.BARS) do
+        for _, button in ipairs(OB.buttons[def.key] or {}) do button:SetAttribute("buttonlock", locked) end
+    end
+end
+
+-- Blizzard's own button of the same place: its binding command and page are read off it
+local function BlizzardButton(def, i) return _G[def.prefix .. i] end
+OB.BlizzardButton = BlizzardButton
+
+-- A button's frame, as Blizzard's (Mainline ActionButtonOverrides.lua UpdateButtonArt): with the bar's Bar Frame Art the
+-- thin frame (46 x 45), without it the thick frame at 51 x 51. Side by side the thick frames touch and make the border
+-- players know from Blizzard's bar 1 with its art hidden. The slot's backdrop is the panel's Button Backdrop Art, on
+-- every bar alike (the two never touch each other).
+-- LibActionButton sets the thick frame at the thin one's size on every update: this runs after it (its OnButtonUpdate).
+function OB.UpdateButtonArt(self)
+    if not (self.SlotArt and self.SlotBackground and self.NormalTexture and self.PushedTexture) then return end
+    local art = self.bar and not self.bar.hideBarArt
+    local w, h = 51, 51
+    if art then w, h = 46, 45 end
+    local db = GetDb()
+    local backdrop = not db or db.buttonArt ~= false
+    self.SlotArt:SetShown(backdrop)
+    self.SlotBackground:SetShown(not backdrop)
+    self:SetNormalAtlas(art and "UI-HUD-ActionBar-IconFrame" or "UI-HUD-ActionBar-IconFrame-AddRow")
+    self.NormalTexture:SetDrawLayer("OVERLAY")
+    self.NormalTexture:SetSize(w, h)
+    self:SetPushedAtlas(art and "UI-HUD-ActionBar-IconFrame-Down" or "UI-HUD-ActionBar-IconFrame-AddRow-Down")
+    self.PushedTexture:SetDrawLayer("OVERLAY")
+    self.PushedTexture:SetSize(w, h)
+    if ns.ActionBars and ns.ActionBars.TintButtonFrame then ns.ActionBars.TintButtonFrame(self) end
+end
+
+-- EMPTY SLOTS TAKE NO CLICKS: Blizzard hides an empty slot (ActionBarMixin:UpdateShownButtons), so a click
+-- goes through to the world; LibActionButton only sets it see-through, and it caught every click. An empty slot's
+-- mouse is off unless Blizzard would show it: Always Show Buttons or Edit Mode (flare-grid), Quick Keybind Mode
+-- (flare-bind) or a spell or item being dragged (flare-drag); a faded bar (Visibility.lua) takes none (flare-faded), nor a
+-- Fake Cooldown Manager bar while it is click-through (ActionBars.lua, flare-through). Nothing else may call EnableMouse
+-- on these buttons: it undoes the rule until the next refresh.
+-- Run in the secure code on every page change (LibActionButton's OnStateChanged), so it holds in a fight. The drag
+-- in a fight comes from Blizzard's own bar 1 (parked, still told by the game): its showgrid attribute's drag bit,
+-- watched from secure code.
+OB.MOUSE_SNIPPET = [[
+    local want = self:GetAttribute("flare-grid") or self:GetAttribute("flare-bind") or self:GetAttribute("flare-drag")
+    if not want then
+        local kind = self:GetAttribute("type")
+        if kind == "action" then want = HasAction(self:GetAttribute("action")) else want = kind ~= nil and kind ~= "empty" end
+    end
+    if self:GetAttribute("flare-faded") or self:GetAttribute("flare-through") then want = false end
+    self:EnableMouse(want and true or false)
+]]
+function OB.MouseControl()
+    if OB.mouseControl then return OB.mouseControl end
+    local control = CreateFrame("Frame", nil, nil, "SecureHandlerAttributeTemplate")
+    control:Execute([[ Buttons = newtable() ]])
+    control:SetAttribute("SetDrag", [[
+        local on = ...
+        for button in pairs(Buttons) do
+            button:SetAttribute("flare-drag", on or nil)
+            button:RunAttribute("flare-mouse")
+        end
+    ]])
+    control:SetAttribute("Refresh", [[ for button in pairs(Buttons) do button:RunAttribute("flare-mouse") end ]])
+    local blizz = _G.ActionButton1
+    if blizz and control.WrapScript then
+        control:WrapScript(blizz, "OnAttributeChanged", [[
+            if name ~= "showgrid" then return end
+            control:RunAttribute("SetDrag", (tonumber(value) or 0) % 4 >= 2)
+        ]])
+    end
+    OB.mouseControl = control
+    return control
+end
+function OB.AddMouseButton(button)
+    local control = OB.MouseControl()
+    button:SetAttribute("flare-mouse", OB.MOUSE_SNIPPET)
+    button:SetAttribute("OnStateChanged", [[ self:RunAttribute("flare-mouse") ]])
+    button.flareSetFaded = OB.SetFaded
+    button.flareSetClickThrough = OB.SetClickThrough
+    control:SetFrameRef("flare-add", button)
+    control:Execute([[ Buttons[self:GetFrameRef("flare-add")] = true ]])
+end
+-- every button's mouse again (out of a fight; in one it waits for its end)
+function OB.RefreshMouse()
+    if not OB.mouseControl then return end
+    if InCombatLockdown() then OB.mousePending = true return end
+    OB.mousePending = nil
+    OB.mouseControl:Execute([[ self:RunAttribute("Refresh") ]])
+end
+-- the drag out of a fight, should Blizzard's bar 1 not say it
+function OB.SetDrag(on)
+    if not OB.mouseControl or InCombatLockdown() then return end
+    OB.mouseControl:Execute(on and [[ self:RunAttribute("SetDrag", true) ]] or [[ self:RunAttribute("SetDrag", false) ]])
+end
+-- Visibility.lua's faded bar: no clicks at all; back to the empty-slot rule after
+function OB.SetFaded(button, faded)
+    if InCombatLockdown() then return end
+    button:SetAttribute("flare-faded", faded and true or nil)
+    OB.RefreshButton(button)
+end
+-- the Fake Cooldown Manager's click-through (ActionBars.lua): no clicks while on; the empty-slot rule when off
+function OB.SetClickThrough(button, on)
+    if InCombatLockdown() then return end
+    button:SetAttribute("flare-through", on and true or nil)
+    OB.RefreshButton(button)
+end
+-- one button's mouse again (out of a fight)
+function OB.RefreshButton(button)
+    if not OB.mouseControl or InCombatLockdown() then return end
+    OB.mouseControl:SetFrameRef("flare-one", button)
+    OB.mouseControl:Execute([[ self:GetFrameRef("flare-one"):RunAttribute("flare-mouse") ]])
+end
+
+local function MakeBar(def)
+    local bar = _G[def.blizz]
+    -- its page: the one Blizzard's bar has (MultiActionBars.xml), else the table's
+    local page = bar and tonumber(bar:GetAttribute("actionpage")) or def.page
+    def.page = page
+    local first = BlizzardButton(def, 1)
+    def.command = first and first.commandName and first.commandName:gsub("%d+$", "") or nil
+    def.label = (bar and bar.GetSystemName and select(2, pcall(bar.GetSystemName, bar))) or (L["Action Bar"] .. " " .. def.n)
+    if type(def.label) ~= "string" then def.label = L["Action Bar"] .. " " .. def.n end
+
+    -- the Edit Mode frame (plain), the grid inside it (the secure header, scaled by Icon Size)
+    local holder = CreateFrame("Frame", "FlareUI_ActionBar" .. def.n, UIParent)
+    holder:SetFrameStrata("MEDIUM")
+    holder:SetFrameLevel(OB.BarLevel(def.n))   -- (before its children: they take theirs from it)
+    holder:SetSize(1, 1)
+    holder:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 2 + (def.n - 1) * 48)
+    holder.def = def
+    holder.editModeName = def.label
+    local grid = CreateFrame("Frame", "FlareUI_ActionBar" .. def.n .. "Grid", holder, "SecureHandlerStateTemplate")
+    grid:SetPoint("BOTTOMLEFT")
+    grid:SetSize(1, 1)
+    holder.grid = grid
+    -- the grid's own extent (the art and dividers hang off it)
+    grid.box = CreateFrame("Frame", nil, grid)
+    holder.slots = {}
+    local buttons = {}
+    for i = 1, 12 do
+        local slot = CreateFrame("Frame", nil, grid)
+        slot:SetSize(OB.SIZE, OB.SIZE)
+        holder.slots[i] = slot
+        local button = LAB:CreateButton(i, "FlareUI_ActionBar" .. def.n .. "Button" .. i, grid, ButtonConfig(def, i))
+        button:SetPoint("CENTER", slot, "CENTER")
+        button.flareBar = def.key
+        button.flareIndex = i
+        button.bar = holder          -- (UpdateButtonArt reads bar.hideBarArt)
+        button.UpdateButtonArt = OB.UpdateButtonArt
+        OB.WatchSlot(button)
+        local twin = BlizzardButton(def, i)
+        button.commandName = twin and twin.commandName or nil
+        button.flareTwin = twin
+        -- a click casts as Blizzard's buttons do: Self Cast key, focus and Mouseover Cast (ActionButton.lua)
+        button:SetAttribute("checkselfcast", true)
+        button:SetAttribute("checkfocuscast", true)
+        button:SetAttribute("checkmouseovercast", true)
+        button:SetAttribute("buttonlock", OB.Locked())
+        -- with the game's Cast on Key Press, a mouse press used food before a drag could start:
+        -- LibActionButton holds the press back for a pickup only with this
+        button:SetAttribute("unlockedpreventdrag", true)
+        if twin then OB.byTwin[twin] = button end
+        -- the loss of control swipe, as on Blizzard's buttons (LibActionButton leaves it off outside Retail)
+        if C_ActionBar and C_ActionBar.GetActionLossOfControlCooldownInfo then
+            button.GetLoCCooldownInfo = OB.LossOfControl
+        end
+        OB.SetupQuickKeybind(button)
+        if button.SpellCastAnimFrame then button.SpellCastAnimFrame:HookScript("OnHide", OB.CastAnimDone) end
+        -- every page written at once (SetState would update the button once per page): bar 1 every page the game can
+        -- give it, bars 2-8 every page Paging can pick (ActionBarsPaging.lua)
+        for state = 1, def.main and OB.STATES or OB.PAGED_STATES do
+            local slotID = (state - 1) * 12 + i
+            button:SetStateFromHandlerInsecure(state, "action", slotID)
+            button:SetAttribute("labtype-" .. state, "action")
+            button:SetAttribute("labaction-" .. state, slotID)
+        end
+        OB.AddMouseButton(button)
+        button:SetState(0, "action", ((def.main and 1 or page) - 1) * 12 + i)
+        buttons[i] = button
+    end
+    OB.holders[def.key], OB.buttons[def.key] = holder, buttons
+    holder.actionButtons = buttons   -- (Visibility.lua fades, dims the texts and takes the mouse by this list)
+    return holder
+end
+
+--------------------------------------------------
+-- 4. LAYOUT (Blizzard's grid: ActionBarMixin:UpdateGridLayout)
+-- Buttons in rows (horizontal: from the bottom left, the next row above) or columns (vertical: from the top
+-- left, the next column to the right), stride = ceil(icons / rows), Icon Padding between. Icon Size scales the
+-- grid (Blizzard scales each button's container the same).
+--------------------------------------------------
+-- Icon Padding's lowest: Blizzard's 2 with the bar's art (the frame needs the room), else FlareUI's -10
+function OB.PadFloor(art) return art and OB.MIN_PAD or OB.PAD_FLOOR end
+function OB.GridSize(s)
+    local icons = math.max(1, math.min(12, tonumber(s.icons) or 12))
+    local rows = math.max(1, math.min(4, tonumber(s.rows) or 1))
+    local stride = math.ceil(icons / rows)
+    local lines = math.ceil(icons / stride)
+    local pad = math.max(OB.PAD_FLOOR, tonumber(s.padding) or OB.MIN_PAD)
+    -- with the bar's art, Blizzard's range: 2 px at the least (the frame needs the room), wider gaps lose the dividers
+    -- (MainActionBarMixin:UpdateDividers)
+    if s.hideArt == false then pad = math.max(OB.MIN_PAD, pad) end
+    local long = stride * OB.SIZE + (stride - 1) * pad
+    local short = lines * OB.SIZE + (lines - 1) * pad
+    if s.horizontal ~= false then return long, short, stride, pad, icons end
+    return short, long, stride, pad, icons
+end
+
+-- Fill Direction: the corner button 1 sits in. Blizzard's: rows from the bottom left (the next row
+-- above), columns from the top left (the next column to the right)
+OB.FILL_CORNERS = { BOTTOMLEFT = true, BOTTOMRIGHT = true, TOPLEFT = true, TOPRIGHT = true }
+function OB.FillCorner(s)
+    if s.fill and OB.FILL_CORNERS[s.fill] then return s.fill end
+    return (s.horizontal ~= false) and "BOTTOMLEFT" or "TOPLEFT"
+end
+
+-- slot i's offset from the grid's corner: along the bar away from it, then the next row or column away from it
+function OB.SlotOffset(s, i, stride, pad)
+    local along, across = (i - 1) % stride, math.floor((i - 1) / stride)
+    local step = OB.SIZE + pad
+    local corner = OB.FillCorner(s)
+    local sx = corner:find("RIGHT") and -1 or 1
+    local sy = corner:find("TOP") and -1 or 1
+    if s.horizontal ~= false then return corner, along * step * sx, across * step * sy end
+    return corner, across * step * sx, along * step * sy
+end
+
+-- Settings > Buttons and Behaviour on FlareUI's own bars:
+-- * Show Casting Animations (castAnimations, on): LibActionButton reads spellCastVFX at each cast
+-- * Right-Click Self-Cast (rightClickSelfCast, off): a right-click casts on you (the "*unit2"
+--   attribute, which can only change out of combat)
+function OB.ApplyButtonOptions(button)
+    local db = GetDb() or {}
+    if button.config then button.config.spellCastVFX = db.castAnimations ~= false end
+    if InCombatLockdown() then return end
+    local unit = db.rightClickSelfCast and "player" or nil
+    if button:GetAttribute("*unit2") ~= unit then button:SetAttribute("*unit2", unit) end
+end
+function OB.ApplyButtonOptionsAll()
+    if not OB.built then return end
+    if InCombatLockdown() then OB.pending = true end
+    for _, def in ipairs(OB.BARS) do
+        for _, button in ipairs(OB.buttons[def.key] or {}) do OB.ApplyButtonOptions(button) end
+    end
+end
+
+local function Layout(def, layoutName)
+    local holder = OB.holders[def.key]
+    if not holder then return end
+    if InCombatLockdown() then OB.pending = true return end
+    local s = OB.Settings(def, layoutName)
+    local scale = math.max(0.5, math.min(2, (tonumber(s.size) or 100) / 100))
+    -- Bar Frame Art: Icon Scale grows the whole bar, so the frame and dividers fit the buttons at any scale
+    if s.hideArt == false then scale = scale * OB.ClampArtScale(s.artScale) / 100 end
+    local grid = holder.grid
+    grid:SetScale(scale)
+    local w, h, stride, pad, icons = OB.GridSize(s)
+    grid:SetSize(w, h)
+    grid.box:ClearAllPoints()
+    grid.box:SetAllPoints(grid)
+    for i, slot in ipairs(holder.slots) do
+        slot:ClearAllPoints()
+        local point, x, y = OB.SlotOffset(s, i, stride, pad)
+        slot:SetPoint(point, grid, point, x, y)
+        local button = OB.buttons[def.key][i]
+        if i <= icons then
+            button:Show()
+        else
+            button:Hide()
+        end
+    end
+    holder:SetSize(w * scale, h * scale)
+    holder:ClearAllPoints()
+    if OB.Pin(holder, s.pin) then   -- (pinned to the bar it was snapped against: it moves with it)
+    elseif s.point then
+        holder:SetPoint(s.point, UIParent, s.point, s.x or 0, s.y or 0)
+    else
+        holder:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 2 + (def.n - 1) * 48)
+    end
+    holder.hideBarArt = s.hideArt and true or false
+    holder.layoutSettings = s
+    -- Blizzard's slot art: bar 1 with its art, the others plain (UpdateButtonArt reads bar.hideBarArt)
+    local flyout = OB.FlyoutDirection(holder, s)
+    local showEmpty = (s.alwaysShow ~= false) or OB.editing or false
+    for _, button in ipairs(OB.buttons[def.key]) do
+        if button.UpdateButtonArt then button:UpdateButtonArt() end
+        OB.ApplyButtonOptions(button)
+        local config = button.config
+        if config and (config.showGrid ~= showEmpty or config.flyoutDirection ~= flyout) then
+            config.showGrid, config.flyoutDirection = showEmpty, flyout
+            button:UpdateConfig(config)
+        end
+        button:SetAttribute("flare-grid", showEmpty or nil)
+    end
+    OB.RefreshMouse()
+    OB.MainArt(holder, s, scale)
+    OB.UpdateVisibility(def)
+end
+OB.Layout = Layout
+
+-- where a flyout opens, as Blizzard decides it (ActionBarMixin:UpdateSpellFlyoutDirection): a row opens up in the
+-- lower half of the screen and down in the upper; a column opens left on the right half and right on the left
+function OB.FlyoutDirection(holder, s)
+    local x, y = holder:GetCenter()
+    local horizontal = s.horizontal ~= false
+    if not (x and y) then return horizontal and "UP" or "LEFT" end
+    local scale = holder:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    x, y = x * scale, y * scale
+    if horizontal then return y < GetScreenHeight() / 2 and "UP" or "DOWN" end
+    return x > GetScreenWidth() / 2 and "LEFT" or "RIGHT"
+end
+
+function OB.LayoutAll(layoutName)
+    for _, def in ipairs(OB.BARS) do Layout(def, layoutName) end
+    OB.LayoutCaps(layoutName)
+    if OB.Small then OB.Small.LayoutAll(layoutName) end
+    if ns.ActionBars and ns.ActionBars.Refresh then ns.ActionBars:Refresh() end
+end
+
+--------------------------------------------------
+-- 5. THE BAR ART: Blizzard's bar 1 frame behind the buttons, the dividers between them (MainActionBar.xml: BorderArt,
+-- UpdateDividers), on every bar; bar 1's page number (ActionBarPageNumber). Shown as Blizzard
+-- shows them: the art and dividers with Bar Frame Art, dividers on one row with Blizzard's 2 px padding only.
+--------------------------------------------------
+function OB.MainArt(holder, s, scale)
+    local grid = holder.grid
+    if not holder.borderArt then
+        local art = grid:CreateTexture(nil, "BACKGROUND", nil, -3)
+        art:SetAtlas("UI-HUD-ActionBar-Frame")
+        if ns.ActionBars and ns.ActionBars.TintArt then ns.ActionBars.TintArt(art) end
+        art:SetPoint("TOPLEFT", grid.box, "TOPLEFT", -6, 6)
+        art:SetPoint("BOTTOMRIGHT", grid.box, "BOTTOMRIGHT", 4, -5)
+        holder.borderArt = art
+        holder.dividers = {}
+    end
+    local showArt = not s.hideArt
+    holder.borderArt:SetShown(showArt)
+    -- dividers: one before each shown button after the first
+    for _, d in ipairs(holder.dividers) do d:Hide() end
+    -- Blizzard's rule: one row at its 2 px gap only (a wider Icon Padding keeps the frame, drops the dividers)
+    local _, _, _, pad = OB.GridSize(s)
+    local wantDividers = showArt and (tonumber(s.rows) or 1) <= 1 and pad <= OB.MIN_PAD
+    if wantDividers then
+        local template = (s.horizontal ~= false) and "HorizontalDividerTemplate" or "VerticalDividerTemplate"
+        local n = 0
+        local buttons = OB.buttons[holder.def.key]
+        for i = 2, math.min(12, tonumber(s.icons) or 12) do
+            local button = buttons[i]
+            n = n + 1
+            local d = holder.dividers[n]
+            if not d or d.flareTemplate ~= template then
+                if d then d:Hide() end
+                d = CreateFrame("Frame", nil, grid, template)
+                d.flareTemplate = template
+                holder.dividers[n] = d
+                if ns.ActionBars and ns.ActionBars.TintRegions then ns.ActionBars.TintRegions(d) end
+            end
+            -- under the buttons, as Blizzard's (its dividers sit on the bar, its buttons a level up in their
+            -- containers): made after them on the same level, they drew over the buttons' frames
+            d:SetFrameLevel(grid:GetFrameLevel())
+            d:ClearAllPoints()
+            if s.horizontal ~= false then
+                d:SetPoint("TOP", button, "TOP", 0, 0)
+                d:SetPoint("BOTTOM", button, "BOTTOM", 0, 0)
+                d:SetPoint("RIGHT", button, "LEFT", 5, 0)
+            else
+                d:SetPoint("LEFT", button, "LEFT", 0, 0)
+                d:SetPoint("RIGHT", button, "RIGHT", 0, 0)
+                d:SetPoint("BOTTOM", button, "TOP", 0, -5)
+            end
+            d:Show()
+        end
+    end
+    -- bar 1: the page number and its arrows, Blizzard's own (its arrows page the bar for us), moved onto ours
+    local pager = holder.def.main and _G.MainActionBar and _G.MainActionBar.ActionBarPageNumber
+    if pager then
+        if pager:GetParent() ~= holder then pager:SetParent(holder) end
+        pager:ClearAllPoints()
+        pager:SetPoint("BOTTOMRIGHT", holder, "BOTTOMLEFT", -4 * scale, 9 * scale)
+        pager:SetScale(scale < 1 and scale or 1)
+        pager:SetFrameLevel(OB.CAP_LEVEL + 1)
+        for _, arrow in ipairs({ pager.UpButton, pager.DownButton }) do
+            if arrow then arrow:SetFrameLevel(OB.CAP_LEVEL + 2) end
+        end
+        pager:SetShown(not s.hideScroll)
+    end
+end
+
+--------------------------------------------------
+-- 6. SHOWN OR NOT: a state driver per bar (no Bar Visible: Fading's Visibility does it, OB.Seed) for a
+-- bar the game has switched on (Options > Action Bars: bars 2-8; Blizzard keeps isShownExternal current while
+-- its bar is parked). Edit Mode shows every bar that is switched on; one switched off stays hidden, as Blizzard's.
+--------------------------------------------------
+function OB.BarOn(def)
+    if def.main then return true end
+    local bar = _G[def.blizz]
+    if not bar then return false end
+    if bar.isShownExternal ~= nil then return bar.isShownExternal and true or false end
+    return true
+end
+
+function OB.VisibilityDriver(def, s)
+    if not OB.BarOn(def) then return "hide" end   -- (even in Edit Mode)
+    if OB.editing then return "show" end
+    local base = def.main and "[petbattle] hide; " or "[petbattle][vehicleui][overridebar] hide; "
+    return base .. "show"
+end
+
+function OB.UpdateVisibility(def)
+    local holder = OB.holders[def.key]
+    if not holder or not OB.swapped then return end   -- (Blizzard's bars still up: Activate)
+    if InCombatLockdown() then OB.pending = true return end
+    local driver = OB.VisibilityDriver(def, holder.layoutSettings)
+    if holder.flareDriver == driver then return end
+    holder.flareDriver = driver
+    RegisterStateDriver(holder, "visibility", driver)
+end
+
+function OB.UpdateVisibilityAll()
+    for _, def in ipairs(OB.BARS) do OB.UpdateVisibility(def) end
+    if OB.Small then OB.Small.UpdateVisibilityAll() end
+end
+
+--------------------------------------------------
+-- 8. KEYBINDS: Blizzard's bindings press its hidden buttons; ours show the press
+--------------------------------------------------
+-- The pressed look is a texture of ours over the button (a copy of its pushed art): SetButtonState on a secure button
+-- may be refused in a fight. A key let go while something else took it (a chat box) sends no key-up: while any button
+-- shows pressed, a short check lets go of those whose keys are all up.
+local function PushedLook(button)
+    local tex = button.FlarePushed
+    if not tex then
+        tex = button:CreateTexture(nil, "OVERLAY", nil, 1)
+        tex:Hide()
+        button.FlarePushed = tex
+    end
+    local src = button.GetPushedTexture and button:GetPushedTexture()
+    if src then
+        local atlas = src.GetAtlas and src:GetAtlas()
+        if atlas then tex:SetAtlas(atlas) else tex:SetTexture(src:GetTexture()) tex:SetTexCoord(src:GetTexCoord()) end
+        tex:ClearAllPoints()
+        tex:SetAllPoints(src)
+        tex:SetBlendMode(src:GetBlendMode())
+    end
+    return tex
+end
+
+function OB.KeysUp(button)
+    local command = button.commandName
+    if not (command and GetBindingKey and IsKeyDown) then return true end
+    local keys = { GetBindingKey(command) }
+    for _, key in ipairs(keys) do
+        local main = type(key) == "string" and key:match("([^%-]+)$")
+        if main and not main:find("^MOUSEWHEEL") and IsKeyDown(main) then return false end
+    end
+    return true
+end
+
+local function Pressed(def, id, down)
+    local buttons = OB.buttons[def.key]
+    local button = buttons and buttons[id]
+    if not button then return end
+    OB.down = OB.down or {}
+    if down then
+        PushedLook(button):Show()
+        OB.down[button] = true
+        if not OB.downTicker then
+            OB.downTicker = C_Timer.NewTicker(0.2, function()
+                for b in pairs(OB.down) do
+                    if OB.KeysUp(b) then
+                        OB.down[b] = nil
+                        if b.FlarePushed then b.FlarePushed:Hide() end
+                    end
+                end
+                if not next(OB.down) then OB.downTicker:Cancel() OB.downTicker = nil end
+            end)
+        end
+    else
+        OB.down[button] = nil
+        if button.FlarePushed then button.FlarePushed:Hide() end
+    end
+end
+OB.Pressed = Pressed
+
+function OB.HookPresses()
+    if OB.pressHooked then return end
+    OB.pressHooked = true
+    if _G.ActionButtonDown then
+        hooksecurefunc("ActionButtonDown", function(id) Pressed(OB.BY_KEY.bar1, id, true) end)
+        hooksecurefunc("ActionButtonUp", function(id) Pressed(OB.BY_KEY.bar1, id, false) end)
+    end
+    if _G.MultiActionButtonDown then
+        local byBar = {}
+        for _, def in ipairs(OB.BARS) do byBar[def.blizz] = def end
+        hooksecurefunc("MultiActionButtonDown", function(barName, id)
+            local def = byBar[barName]
+            if def then Pressed(def, id, true) end
+        end)
+        hooksecurefunc("MultiActionButtonUp", function(barName, id)
+            local def = byBar[barName]
+            if def then Pressed(def, id, false) end
+        end)
+    end
+end
+
+-- Quick Keybind (Blizzard's Game Menu > Edit Mode > Quick Keybind Mode): pointing at one of our buttons picks its
+-- Blizzard command (commandName) as Blizzard's own buttons do; the highlight shows on ours with Blizzard's
+local function QuickHighlight(button)
+    local tex = button.QuickKeybindHighlightTexture
+    if not tex then
+        tex = button:CreateTexture(nil, "OVERLAY", nil, 7)
+        tex:SetAtlas("UI-HUD-ActionBar-IconFrame-Mouseover")
+        tex:SetBlendMode("ADD")
+        tex:SetAlpha(0.4)
+        tex:SetAllPoints(button)
+        tex:Hide()
+        button.QuickKeybindHighlightTexture = tex
+    end
+    return tex
+end
+
+local function InQuickKeybind()
+    return KeybindFrames_InQuickKeybindMode and KeybindFrames_InQuickKeybindMode() and QuickKeybindButtonTemplateMixin and true or false
+end
+
+function OB.SetupQuickKeybind(button)
+    QuickHighlight(button)
+    -- in Quick Keybind mode a click binds (mouse buttons 3-5) and never casts, as on Blizzard's buttons
+    button:HookScript("PreClick", function(self, mouse)
+        if InQuickKeybind() and self.commandName and QuickKeybindButtonTemplateMixin then
+            if not self.QuickKeybindButtonSetTooltip then Mixin(self, QuickKeybindButtonTemplateMixin) end
+            QuickKeybindButtonTemplateMixin.QuickKeybindButtonOnClick(self, mouse)
+        end
+    end)
+    local grid = button:GetParent()
+    if grid and grid.WrapScript then
+        grid:WrapScript(button, "OnClick", [[ if self:GetAttribute("flare-quickbind") then return false end ]])
+    end
+    button:HookScript("OnEnter", function(self)
+        if not (InQuickKeybind() and self.commandName) then return end
+        if not self.QuickKeybindButtonSetTooltip then Mixin(self, QuickKeybindButtonTemplateMixin) end
+        QuickKeybindButtonTemplateMixin.QuickKeybindButtonOnEnter(self)
+    end)
+    button:HookScript("OnLeave", function(self)
+        if not (QuickKeybindButtonTemplateMixin and self.QuickKeybindButtonSetTooltip) then return end
+        QuickKeybindButtonTemplateMixin.QuickKeybindButtonOnLeave(self)
+    end)
+end
+
+function OB.HookQuickKeybind()
+    if OB.quickHooked or not (ActionButtonUtil and ActionButtonUtil.SetAllQuickKeybindButtonHighlights) then return end
+    OB.quickHooked = true
+    hooksecurefunc(ActionButtonUtil, "SetAllQuickKeybindButtonHighlights", function(show)
+        local secure = not InCombatLockdown()   -- (the mode can't open in a fight)
+        for _, def in ipairs(OB.BARS) do
+            for _, button in ipairs(OB.buttons[def.key] or {}) do
+                local tex = QuickHighlight(button)
+                tex:SetShown(show and true or false)
+                if show then tex:SetAlpha(0.5) end
+                if secure then
+                    button:SetAttribute("flare-quickbind", show and true or nil)
+                    button:SetAttribute("flare-bind", show and true or nil)   -- (empty slots take a click to bind)
+                    -- the mouse wheel binds too (QuickKeybindButtonOnMouseWheel)
+                    button:EnableMouseWheel(show and true or false)
+                    button:SetScript("OnMouseWheel", show and function(_, delta)
+                        if InQuickKeybind() and QuickKeybindFrame then QuickKeybindFrame:OnMouseWheel(delta) end
+                    end or nil)
+                end
+            end
+        end
+        if secure then OB.RefreshMouse() end
+    end)
+end
+
+--------------------------------------------------
+-- 8b. WHAT ELSE AIMS AT BLIZZARD'S BUTTONS
+--------------------------------------------------
+-- after a cast's animation LibActionButton puts the cooldown swipe back fully black (Retail's alpha 1),
+-- so the spells just cast spun solid black while the others showed their icon through. Forever's buttons use 0.64
+-- (Camelot ActionButtonOverrides.lua GetCooldownFrameAlpha, as the template's swipe): put that back after it
+OB.SWIPE_ALPHA = 0.64
+function OB.CastAnimDone(frame)
+    local button = frame:GetParent()
+    local cooldown = button and button.cooldown
+    if not cooldown then return end
+    local mixin = _G.ActionButtonCastingAnimFrameMixin
+    local alpha = mixin and mixin.GetCooldownFrameAlpha and mixin.GetCooldownFrameAlpha(frame) or OB.SWIPE_ALPHA
+    if type(alpha) ~= "number" then alpha = OB.SWIPE_ALPHA end
+    local loc = _G.COOLDOWN_TYPE_LOSS_OF_CONTROL or 1
+    if cooldown.currentCooldownType == loc then   -- (loss of control: LibActionButton's dark red)
+        cooldown:SetSwipeColor(0.17, 0, 0, alpha)
+    else
+        cooldown:SetSwipeColor(0, 0, 0, alpha)
+    end
+end
+
+function OB.LossOfControl(button)
+    if button._state_type ~= "action" or not button._state_action then return nil end
+    local ok, info = pcall(C_ActionBar.GetActionLossOfControlCooldownInfo, button._state_action)
+    return ok and info or nil
+end
+
+-- A key on a flyout slot presses Blizzard's hidden button, and Blizzard opens the flyout on it, out of sight. Keys
+-- bound to a slot holding a flyout click our button instead (its own flyout), out of combat; a change in a fight
+-- waits for its end
+function OB.UpdateFlyoutKeys()
+    if not OB.built then return end
+    if InCombatLockdown() then OB.flyoutPending = true return end
+    OB.flyoutPending = nil
+    local owner = OB.flyoutOwner
+    if not owner then
+        owner = CreateFrame("Frame")
+        OB.flyoutOwner = owner
+    end
+    if not (GetActionInfo and GetBindingKey) then return end
+    local want = {}
+    for _, def in ipairs(OB.BARS) do
+        for _, button in ipairs(OB.buttons[def.key] or {}) do
+            local action = button._state_type == "action" and button._state_action
+            if action and button.commandName and GetActionInfo(action) == "flyout" then
+                for _, key in ipairs({ GetBindingKey(button.commandName) }) do
+                    want[#want + 1] = key .. "\t" .. button:GetName()   -- (a tab: "=" is a key name)
+                end
+            end
+        end
+    end
+    -- (setting them fires UPDATE_BINDINGS again: only a change is written)
+    local sig = table.concat(want, ";")
+    if sig == OB.flyoutSig then return end
+    OB.flyoutSig = sig
+    ClearOverrideBindings(owner)
+    for _, pair in ipairs(want) do
+        local key, name = pair:match("^(.-)\t(.+)$")
+        SetOverrideBindingClick(owner, false, key, name, "Keybind")
+    end
+end
+
+function OB.QueueFlyoutKeys()
+    if OB.flyoutQueued then return end
+    OB.flyoutQueued = true
+    C_Timer.After(0, function() OB.flyoutQueued = nil OB.UpdateFlyoutKeys() end)
+end
+
+-- the Leave Vehicle button (flight paths) is a child of Blizzard's bar 1: it stays out when that bar is parked
+function OB.FreeVehicleLeave()
+    local button = _G.MainMenuBarVehicleLeaveButton
+    if button and not InCombatLockdown() and button:GetParent() ~= UIParent then button:SetParent(UIParent) end
+end
+
+-- ConsolePort ships LibButtonGlow, which LibActionButton then uses on our buttons too: FlareUI's Proc Glow already
+-- glows them, so its second glow goes
+function OB.HookButtonGlow()
+    local LBG = LibStub("LibButtonGlow-1.0", true)
+    if not LBG or OB.glowHooked or not LBG.ShowOverlayGlow then return end
+    OB.glowHooked = true
+    hooksecurefunc(LBG, "ShowOverlayGlow", function(button)
+        if type(button) == "table" and button.flareBar and LBG.HideOverlayGlow then LBG.HideOverlayGlow(button) end
+    end)
+end
+
+-- Glowing Bars finds our buttons through LibActionButton but on no bar: its public API puts each on its bar number
+function OB.RegisterGlowingBars()
+    local api = _G.GlowingBars
+    if OB.glowingBars or type(api) ~= "table" or type(api.RegisterButton) ~= "function" then return end
+    OB.glowingBars = true
+    for _, def in ipairs(OB.BARS) do
+        for _, button in ipairs(OB.buttons[def.key] or {}) do pcall(api.RegisterButton, button, def.n) end
+    end
+end
+
+-- ManaRise fills Blizzard's buttons and those of the bar addons it knows; other bar
+-- addons register through its public ManaRise_RegisterBarAddon (README "For addon authors"). Ours: the shared
+-- LibActionButton, only buttons named like ours. It follows the library's callbacks, so paging is picked up.
+function OB.RegisterManaRise()
+    local register = _G.ManaRise_RegisterBarAddon
+    if OB.manaRise or type(register) ~= "function" then return end
+    OB.manaRise = true
+    pcall(register, { name = "FlareUI", lib = "LibActionButton-1.0", prefix = "FlareUI_ActionBar" })
+end
+
+-- Masque skins FlareUI's bars 1-8: a group per bar under "FlareUI" (button:AddToMasque). The stance, pet and possess buttons stay Blizzard's,
+-- and Masque skins those itself. Masque may load after FlareUI: ADDON_LOADED tries again.
+function OB.RegisterMasque()
+    local Masque = LibStub("Masque", true)
+    if OB.masque or not (Masque and Masque.Group and OB.built) then return end
+    OB.masque = {}
+    for _, def in ipairs(OB.BARS) do
+        local ok, group = pcall(Masque.Group, Masque, "FlareUI", def.label, def.key)
+        if ok and group then
+            OB.masque[def.key] = group
+            for _, button in ipairs(OB.buttons[def.key] or {}) do pcall(button.AddToMasque, button, group) end
+        end
+    end
+end
+
+-- a new spell flies to its slot on Blizzard's bar 1 or 2 (IconIntroAnimation.lua), now hidden: to ours instead
+function OB.HookIconIntro()
+    local tracker = _G.IconIntroTracker
+    if OB.introHooked or not (tracker and tracker.PushSpellToActionBar) then return end
+    OB.introHooked = true
+    hooksecurefunc(tracker, "PushSpellToActionBar", function(self)
+        for _, intro in ipairs(self.iconList or {}) do
+            local ours = not intro.isFree and intro.icon and OB.byTwin[intro.icon.button]
+            if ours then
+                intro:ClearAllPoints()
+                intro:SetPoint("CENTER", ours, 0, 0)
+                intro:SetFrameLevel(ours:GetFrameLevel() + 1)
+            end
+        end
+    end)
+end
+
+--------------------------------------------------
+-- 9. THE GRYPHONS: drawn by FlareUI from the game's own art (file 7948326, the action bar sheet;
+-- nothing of Blizzard's is shipped): gryphons for the Alliance, wyverns for the Horde, none when neutral (Blizzard's
+-- MainActionBarMixin:UpdateEndCaps). Each keeps its own spot and Hidden per layout. Bar Frame Art leaves them alone, as
+-- on Forever (MAIN_ACTION_BAR_MANAGE_END_CAPS = false: each is its own Edit Mode system). Over the keybind text, always.
+--------------------------------------------------
+OB.CAP_ART = 7948326
+OB.CAP_COORDS = {
+    Alliance = { Left = { 0.000977, 0.469727, 0.000977, 0.274414 }, Right = { 0.471680, 0.940430, 0.000977, 0.274414 } },
+    Horde    = { Left = { 0.000977, 0.469727, 0.276367, 0.549805 }, Right = { 0.471680, 0.940430, 0.276367, 0.549805 } },
+}
+OB.CAP_W, OB.CAP_H = 120, 70   -- (240 x 140 at the sheet's double size) until a layout gives its own
+
+-- each gryphon's Art: Default (the player's faction, none when neutral), or one faction's art for all
+OB.CAP_ART_FACTION = { alliance = "Alliance", horde = "Horde" }
+function OB.CapCoords(side, faction)
+    local set = OB.CAP_COORDS[faction]
+    return set and set[side] or nil
+end
+
+local function MakeCap(c)
+    local frame = CreateFrame("Frame", "FlareUI_Gryphon" .. c.side, UIParent)
+    frame:SetFrameStrata("MEDIUM")
+    frame:SetFrameLevel(OB.CAP_LEVEL)
+    frame:SetSize(OB.CAP_W, OB.CAP_H)
+    frame.editModeName = c.side == "Left" and L["Left Gryphon"] or L["Right Gryphon"]
+    local tex = frame:CreateTexture(nil, "ARTWORK")
+    tex:SetAllPoints(frame)
+    tex:SetTexture(OB.CAP_ART)
+    frame.Texture = tex
+    frame.capDef = c
+    OB.caps = OB.caps or {}
+    OB.caps[c.key] = frame
+    return frame
+end
+
+function OB.Cap(key) return OB.built and OB.caps and OB.caps[key] or nil end
+
+function OB.LayoutCaps(layoutName)
+    if not OB.caps then return end
+    local faction = UnitFactionGroup("player")
+    local store = OB.Store(layoutName)
+    for _, c in ipairs(OB.CAPS) do
+        local frame = OB.caps[c.key]
+        local s = store and store[c.key]
+        if type(s) ~= "table" then s = {} end
+        frame:SetSize(s.w or OB.CAP_W, s.h or OB.CAP_H)
+        frame:SetScale((s.scale or 100) / 100)   -- (the spot is kept in the gryphon's own scaled units, as Edit Mode gives it)
+        frame:ClearAllPoints()
+        if s.point then
+            frame:SetPoint(s.point, UIParent, s.point, s.x or 0, s.y or 0)
+        else
+            local bar = OB.holders.bar1
+            if c.side == "Left" then
+                frame:SetPoint("BOTTOMRIGHT", bar, "BOTTOMLEFT", 30, -10)
+            else
+                frame:SetPoint("BOTTOMLEFT", bar, "BOTTOMRIGHT", -30, -10)
+            end
+        end
+        local coords = OB.CapCoords(c.side, OB.CAP_ART_FACTION[s.art] or faction)
+        if coords then frame.Texture:SetTexCoord(coords[1], coords[2], coords[3], coords[4]) end
+        -- Art: None hides it; Edit Mode still shows it faintly, to be found and set back
+        local none = s.art == "none"
+        frame.Texture:SetAlpha(none and 0.4 or 1)
+        local show = OB.swapped and (OB.editing or (coords ~= nil and not none))
+        frame:SetShown(show and true or false)
+    end
+end
+
+--------------------------------------------------
+-- 10. EDIT MODE: each bar its own frame, with Blizzard's rows (its own names and order: EditModeSettingDisplayInfo)
+-- and FlareUI's Fading after them (Visibility.lua). Number of Icons goes down to 1.
+--------------------------------------------------
+local function SetSetting(def, field, value)
+    local store = OB.Store()
+    if not store then return end
+    local s = rawget(store, def.key)
+    if type(s) ~= "table" then
+        s = {}
+        for k, v in pairs(OB.Settings(def)) do s[k] = v end
+        store[def.key] = s
+    end
+    s[field] = value
+    Layout(def)
+    if ns.ActionBars and ns.ActionBars.Refresh then ns.ActionBars:Refresh() end
+    if def.main then OB.LayoutCaps() end
+end
+
+local function GetSetting(def, field, fallback)
+    local s = OB.Settings(def)
+    local value = s[field]
+    if value == nil then return fallback end
+    return value
+end
+
+-- Bar Frame Art on: the frame and dividers round the bar
+function OB.HasArt(def) return GetSetting(def, "hideArt", not def.main) == false end
+-- with Bar Frame Art, Icon Scale in %: the whole bar's (Layout)
+function OB.ClampArtScale(value) return math.max(70, math.min(150, tonumber(value) or 100)) end
+function OB.ArtScale(def) return OB.ClampArtScale(GetSetting(def, "artScale", nil)) end
+
+-- a bar's Button Scale in %: its own, else the profile's (the panel's old slider), else 111
+function OB.ButtonScale(def)
+    local own = tonumber(GetSetting(def, "buttonScale", nil))
+    if own then return own end
+    local db = GetDb()
+    local old = db and tonumber(db.buttonScale)
+    if old then return math.floor(old * 200 + 0.5) / 2 end
+    return OB.BUTTON_SCALE
+end
+
+-- a row's hover text from the copy doc (ab.bar.*), so the dialog and the panel search share one text
+function OB.Desc(copyKey)
+    return ns.Settings and ns.Settings.Text and ns.Settings:Text(copyKey, "desc") or nil
+end
+
+function OB.BarSettings(def)
+    local T = LEM.SettingType
+    local function G(name, fallback) return _G[name] or fallback end
+    local rows = {
+        { name = G("HUD_EDIT_MODE_SETTING_ACTION_BAR_ORIENTATION", L["Orientation"]), kind = T.Dropdown, default = "h",
+          values = {
+              { text = G("HUD_EDIT_MODE_SETTING_ACTION_BAR_ORIENTATION_HORIZONTAL", L["Horizontal"]), value = "h", isRadio = true },
+              { text = G("HUD_EDIT_MODE_SETTING_ACTION_BAR_ORIENTATION_VERTICAL", L["Vertical"]), value = "v", isRadio = true },
+          },
+          get = function() return GetSetting(def, "horizontal", true) == false and "v" or "h" end,
+          set = function(_, value) SetSetting(def, "horizontal", value ~= "v") end },
+        -- where button 1 sits; the default follows the orientation, as Blizzard's bars
+        { name = L["Fill Direction"], kind = T.Dropdown, default = "default",
+          values = {
+              { text = L["Default"], value = "default", isRadio = true },
+              { text = L["Bottom Left"], value = "BOTTOMLEFT", isRadio = true },
+              { text = L["Bottom Right"], value = "BOTTOMRIGHT", isRadio = true },
+              { text = L["Top Left"], value = "TOPLEFT", isRadio = true },
+              { text = L["Top Right"], value = "TOPRIGHT", isRadio = true },
+          },
+          get = function() return GetSetting(def, "fill", "default") end,
+          set = function(_, value) SetSetting(def, "fill", OB.FILL_CORNERS[value] and value or nil) end,
+          desc = OB.Desc("ab.bar.fill") },
+        { name = G("HUD_EDIT_MODE_SETTING_ACTION_BAR_NUM_ROWS", L["# of Rows"]), kind = T.Slider, default = 1,
+          minValue = 1, maxValue = 4, valueStep = 1,
+          get = function() return GetSetting(def, "rows", 1) end,
+          set = function(_, value) SetSetting(def, "rows", value) end },
+        { name = G("HUD_EDIT_MODE_SETTING_ACTION_BAR_NUM_ICONS", L["# of Icons"]), kind = T.Slider, default = 12,
+          minValue = 1, maxValue = 12, valueStep = 1,
+          get = function() return GetSetting(def, "icons", 12) end,
+          set = function(_, value) SetSetting(def, "icons", value) end },
+        { name = G("HUD_EDIT_MODE_SETTING_ACTION_BAR_ICON_SIZE", L["Icon Size"]), kind = T.Slider, default = 100,
+          minValue = 50, maxValue = 200, valueStep = 10,
+          formatter = function(value) return value end,
+          get = function() return GetSetting(def, "size", 100) end,
+          set = function(_, value) SetSetting(def, "size", value) end,
+          desc = OB.Desc("ab.bar.iconSize") },
+        -- with the bar's art, Blizzard's 2 to 10, else down to -10: minValue is looked up each time the slider is drawn
+        setmetatable({ name = G("HUD_EDIT_MODE_SETTING_ACTION_BAR_ICON_PADDING", L["Icon Padding"]), kind = T.Slider,
+          default = OB.MIN_PAD, maxValue = 10, valueStep = 1,
+          get = function() return GetSetting(def, "padding", OB.MIN_PAD) end,
+          set = function(_, value) SetSetting(def, "padding", value) end },
+          { __index = function(_, key)
+              if key == "minValue" then return OB.PadFloor(GetSetting(def, "hideArt", not def.main) == false) end
+          end }),
+        -- each bar's own, once the panel's one slider: a bar without its own reads the profile's
+        -- (named as Blizzard's Icon rows beside it; the panel's slider is Button Scale)
+        -- With Bar Frame Art the buttons stay at 100% in their frames (ActionBars.KeepsBronze) and Icon Scale
+        -- grows the whole bar, art and dividers too, so the art still fits: its own value (artScale, 100%
+        -- until set), so bars that have the art look as they did
+        setmetatable({ name = L["Icon Scale"], kind = T.Slider, minValue = 70, maxValue = 150, valueStep = 0.5,
+          formatter = function(value) return value end,
+          get = function()
+              if OB.HasArt(def) then return OB.ArtScale(def) end
+              return OB.ButtonScale(def)
+          end,
+          set = function(_, value)
+              SetSetting(def, OB.HasArt(def) and "artScale" or "buttonScale", math.floor(value * 2 + 0.5) / 2)
+          end,
+          desc = OB.Desc("ab.bar.iconScale") },
+          { __index = function(_, key)
+              if key == "default" then return OB.HasArt(def) and 100 or OB.BUTTON_SCALE end
+          end }),
+    }
+    -- Paging, on every bar: a page for each held key, target, stance and form (ActionBarsPaging.lua;
+    -- it took over bar 1's Keep Page 1)
+    if OB.PagingRows then
+        for _, row in ipairs(OB.PagingRows(def)) do rows[#rows + 1] = row end
+    end
+    rows[#rows + 1] = { name = G("HUD_EDIT_MODE_SETTING_ACTION_BAR_ALWAYS_SHOW_BUTTONS", L["Always Show Buttons"]), kind = T.Checkbox, default = true,
+        get = function() return GetSetting(def, "alwaysShow", true) ~= false end,
+        set = function(_, value) SetSetting(def, "alwaysShow", value and true or false) end }
+    -- Bar Frame Art (saved inverted as hideArt): the frame round the bar and its dividers,
+    -- the buttons in Blizzard's bronze frames at 100%, so Icon Scale and Skin Action Bars'
+    -- border sit out. Bar 1 starts with it, the others without
+    rows[#rows + 1] = { name = L["Bar Frame Art"], kind = T.Checkbox, default = def.main and true or false,
+        get = function() return GetSetting(def, "hideArt", not def.main) == false end,
+        set = function(_, value)
+            SetSetting(def, "hideArt", not value)
+            local holder = OB.holders[def.key]
+            if holder then LEM:RefreshFrameSettings(holder) end   -- (Icon Scale shows or hides, Icon Padding's lowest changes)
+        end,
+        desc = OB.Desc("ab.bar.art") }
+    -- Page Arrows (Blizzard's Hide Bar Scrolling, still saved inverted as hideScroll): named for what it
+    -- shows, as the rest of the section
+    if def.main then
+        rows[#rows + 1] = { name = L["Page Arrows"], kind = T.Checkbox, default = true,
+            get = function() return not GetSetting(def, "hideScroll", false) end,
+            set = function(_, value) SetSetting(def, "hideScroll", not value) end,
+            desc = OB.Desc("ab.bar.pageArrows") }
+    end
+    -- in sections, one open at a time, as the unit frames' dialogs (no scroll bar): Size (the grid),
+    -- Look (the art and the empty buttons), Paging (its pages); Visibility.lua adds Fading after
+    if not ns.EditSections then return rows end
+    local Section, settings = ns.EditSections()
+    for _, part in ipairs({ "Size", "Look", "Paging" }) do
+        local list = {}
+        for _, row in ipairs(rows) do
+            if OB.RowPart(row) == part then list[#list + 1] = row end
+        end
+        Section(part, list)
+    end
+    return settings
+end
+
+-- a bar row's section: switches in Look, the page picks in Paging, the rest (the grid) in Size
+function OB.RowPart(row)
+    if row.kind == LEM.SettingType.Checkbox then return "Look" end
+    if row.flarePage then return "Paging" end
+    return "Size"
+end
+
+-- the gryphon's saved table in this layout, made its own (not the copy it falls back to)
+local function CapStore(c)
+    local store = OB.Store()
+    if not store then return nil end
+    local s = rawget(store, c.key)
+    if type(s) ~= "table" then
+        s = {}
+        local from = store[c.key]
+        if type(from) == "table" then for k, v in pairs(from) do s[k] = v end end
+        store[c.key] = s
+    end
+    return s
+end
+
+-- Scale (Blizzard gives its gryphons none): grows and shrinks about the gryphon's centre
+function OB.SetCapArt(c, value)
+    local s = CapStore(c)
+    if not s then return end
+    s.art = (OB.CAP_ART_FACTION[value] or value == "none") and value or nil
+    OB.LayoutCaps()
+end
+
+function OB.SetCapScale(c, value)
+    local s = CapStore(c)
+    local frame = OB.caps and OB.caps[c.key]
+    if not (s and frame) then return end
+    local old, new = frame:GetScale(), value / 100
+    local left, bottom = frame:GetLeft(), frame:GetBottom()
+    if left and bottom then
+        local w, h = frame:GetSize()
+        local cx, cy = (left + w / 2) * old, (bottom + h / 2) * old
+        s.point, s.x, s.y = "BOTTOMLEFT", cx / new - w / 2, cy / new - h / 2
+        s.w, s.h = w, h
+    end
+    s.scale = value ~= 100 and value or nil
+    OB.LayoutCaps()
+end
+
+local function CapSettings(c)
+    local T = LEM.SettingType
+    return {
+        -- None first: hides the gryphon (Fading's Never does too)
+        { name = L["Art"], kind = T.Dropdown, default = "default",
+          values = {
+              { text = L["None"], value = "none", isRadio = true },
+              { text = L["Default"], value = "default", isRadio = true },
+              { text = L["Alliance Gryphons"], value = "alliance", isRadio = true },
+              { text = L["Horde Wyverns"], value = "horde", isRadio = true },
+          },
+          get = function()
+              local store = OB.Store()
+              local s = store and store[c.key]
+              return type(s) == "table" and (OB.CAP_ART_FACTION[s.art] or s.art == "none") and s.art or "default"
+          end,
+          set = function(_, value) OB.SetCapArt(c, value) end },
+        { name = L["Scale"], kind = T.Slider, default = 100, minValue = 50, maxValue = 200, valueStep = 5,
+          formatter = function(value) return value end,   -- (plain: "100%" clips the value box)
+          get = function()
+              local store = OB.Store()
+              local s = store and store[c.key]
+              return type(s) == "table" and s.scale or 100
+          end,
+          set = function(_, value) OB.SetCapScale(c, value) end },
+    }
+end
+
+-- a bar dropped against another bar in Edit Mode is pinned to it, as Blizzard's snapped bars: moving
+-- that bar moves it too. The pin is FlareEditMode's (SetFramePinnable); the plain spot is kept beside it, used when
+-- the other bar can't be found or would end up pinned to this one.
+function OB.Pin(frame, pin)
+    if type(pin) ~= "table" or type(pin.to) ~= "string" or type(pin.point) ~= "string" then return false end
+    local target = _G[pin.to]
+    if not target or target == frame or not (target.GetNumPoints and target.def) then return false end
+    local loops = LEM.internal and LEM.internal.AnchoredTo
+    if loops and loops(target, frame) then return false end
+    return pcall(frame.SetPoint, frame, pin.point, target, pin.relativePoint or pin.point,
+        tonumber(pin.x) or 0, tonumber(pin.y) or 0) and true or false
+end
+
+local function OnBarMoved(holder, layoutName, point, x, y, pin)
+    local def = holder.def
+    local store = OB.Store(layoutName)
+    if not (def and store) then return end
+    local s = rawget(store, def.key)
+    if type(s) ~= "table" then
+        s = {}
+        for k, v in pairs(OB.Settings(def, layoutName)) do s[k] = v end
+        store[def.key] = s
+    end
+    s.point, s.x, s.y = point, math.floor(x + 0.5), math.floor(y + 0.5)
+    s.pin = type(pin) == "table" and { to = pin.to, point = pin.point, relativePoint = pin.relativePoint,
+        x = math.floor(pin.x * 10 + 0.5) / 10, y = math.floor(pin.y * 10 + 0.5) / 10 } or nil
+end
+OB.OnBarMoved = OnBarMoved
+
+local function OnCapMoved(frame, layoutName, point, x, y)
+    local c = frame.capDef
+    local store = OB.Store(layoutName)
+    if not (c and store) then return end
+    local s = rawget(store, c.key)
+    if type(s) ~= "table" then
+        s = {}
+        local from = store[c.key]
+        if type(from) == "table" then for k, v in pairs(from) do s[k] = v end end
+        store[c.key] = s
+    end
+    s.point, s.x, s.y = point, math.floor(x + 0.5), math.floor(y + 0.5)
+    s.w, s.h = frame:GetSize()
+end
+
+-- Leaves Edit Mode and opens Quick Keybind Mode, as the Settings button in Edit Mode does (Registry.lua):
+-- unsaved Blizzard changes first, since Edit Mode's own question isn't opened from FlareUI's code.
+function OB.QuickKeybindFromEditMode()
+    local manager = _G.EditModeManagerFrame
+    if manager and manager:IsShown() then
+        if manager.HasActiveChanges and manager:HasActiveChanges() then
+            if UIErrorsFrame then UIErrorsFrame:AddMessage(L["Save or revert your Edit Mode changes first."], 1, 0.1, 0.1) end
+            return
+        end
+        HideUIPanel(manager)
+    end
+    if ns.OpenQuickKeybind then ns.OpenQuickKeybind() end
+end
+
+function OB.AddEditMode()
+    for _, def in ipairs(OB.BARS) do
+        local holder = OB.holders[def.key]
+        LEM:AddFrame(holder, OnBarMoved, { point = "BOTTOM", x = 0, y = 2 + (def.n - 1) * 48 }, def.label)
+        if LEM.SetFramePinnable then LEM:SetFramePinnable(holder, true) end
+        LEM:AddFrameSettings(holder, function() return OB.BarSettings(def) end)
+        -- Quick Keybind Mode, as on Blizzard's bar dialogs
+        if LEM.AddFrameSettingsButtons then
+            LEM:AddFrameSettingsButtons(holder, { { text = _G.QUICK_KEYBIND_MODE or "Quick Keybind Mode",
+                click = OB.QuickKeybindFromEditMode } })
+        end
+    end
+    for _, c in ipairs(OB.CAPS) do
+        local frame = OB.caps[c.key]
+        LEM:AddFrame(frame, OnCapMoved, { point = "BOTTOM", x = c.side == "Left" and -300 or 300, y = 0 }, frame.editModeName)
+        LEM:AddFrameSettings(frame, function() return CapSettings(c) end)
+    end
+    -- a layout loaded or switched: a moment later, once Blizzard has applied it to its own bars (copied from)
+    LEM:RegisterCallback("layout", function(layoutName)
+        C_Timer.After(0.1, function() OB.Activate(layoutName) end)
+    end)
+    LEM:RegisterCallback("enter", function()
+        OB.editing = true
+        OB.LayoutAll()
+        OB.UpdateVisibilityAll()
+    end)
+    LEM:RegisterCallback("exit", function()
+        OB.editing = false
+        OB.LayoutAll()
+        OB.UpdateVisibilityAll()
+    end)
+end
+
+--------------------------------------------------
+-- 11. BUILD (from ActionBars:Init, out of combat) AND ACTIVATE (each layout: its copy first, then the swap)
+--------------------------------------------------
+-- The layout is known: copied once if new, Blizzard's bars and gryphons parked (the first time), ours laid out
+-- and shown. Waits for the game's own settings (UI scale, bars switched on) and for a fight to end.
+function OB.Activate(layoutName)
+    if not OB.built then return end
+    if InCombatLockdown() then OB.pending = true return end
+    layoutName = layoutName or LEM:GetActiveLayoutName()
+    if not layoutName then return end
+    if ns.SettingsReady and not ns.SettingsReady() then
+        if not OB.activateHeld then
+            OB.activateHeld = true
+            ns.AfterSettingsLoaded(function() OB.activateHeld = nil OB.Activate() end)
+        end
+        return
+    end
+    OB.Seed(layoutName)
+    if not OB.swapped then
+        OB.swapped = true
+        for _, def in ipairs(OB.BARS) do
+            local bar = _G[def.blizz]
+            if bar then ns.HideFrameSecurely(bar, true) end
+        end
+        if OB.Small then OB.Small.Swap() end
+        OB.FreeVehicleLeave()
+        OB.ApplyPaging()
+    end
+    OB.LayoutAll(layoutName)
+    OB.UpdateVisibilityAll()
+end
+
+-- A slot's kind: empty, or what it holds. A macro with a mouseover condition fires ACTIONBAR_SLOT_CHANGED each time
+-- the mouse moves on or off a unit (its icon is drawn again) with the slot's kind the same; going over every button's
+-- mouse in the secure code on each of those slowed the game down while the mouse swept a crowd. So only a slot that
+-- was filled, emptied or given another kind counts. Slot 0 (or none) is every slot.
+OB.slotKinds = {}
+function OB.SlotKindChanged(slot)
+    if not canaccessvalue(slot) or type(slot) ~= "number" or slot == 0 then
+        wipe(OB.slotKinds)
+        return true
+    end
+    local has, kind = C_ActionBar.HasAction(slot), (GetActionInfo(slot))
+    if not (canaccessvalue(has) and canaccessvalue(kind)) then
+        OB.slotKinds[slot] = nil
+        return true
+    end
+    local now = has and (kind or "action") or kind or "empty"
+    if OB.slotKinds[slot] == now then return false end
+    OB.slotKinds[slot] = now
+    return true
+end
+-- The same event redraws the slot's button, and out of a fight LibActionButton then runs the button's OnStateChanged in
+-- the secure code as well: a full secure run for every mouseover macro on the bars, on each unit the mouse crosses. That
+-- snippet only sets the empty slot's mouse, which a macro followed by a macro in the same slot never changes: the button
+-- is drawn again without it (its header stands aside for the redraw) and without setting its key text again.
+OB.NO_HEADER = { SetFrameRef = function() end, Execute = function() end }
+function OB.WatchSlot(button)
+    local redraw = button.OnActionBarSlotChanged
+    if not redraw then return end
+    button.OnActionBarSlotChanged = function(self)
+        local slot = self._state_type == "action" and self._state_action or nil
+        local kind = slot and (GetActionInfo(slot))
+        if not canaccessvalue(kind) then kind = nil end
+        local same = kind == "macro" and self.flareMacroSlot == slot
+        self.flareMacroSlot = kind == "macro" and slot or nil
+        if not same then return redraw(self) end
+        local header = self.header
+        self.header, self.flareSameMacro = OB.NO_HEADER, true
+        local ok, err = pcall(redraw, self)
+        self.header, self.flareSameMacro = header, nil
+        if not ok then geterrorhandler()(err) end
+    end
+end
+-- one pass a frame, however many slots changed in it
+function OB.QueueMouse()
+    if OB.mouseQueued then return end
+    OB.mouseQueued = true
+    C_Timer.After(0, function() OB.mouseQueued = nil OB.RefreshMouse() end)
+end
+
+local events = CreateFrame("Frame")
+OB.FLYOUT_EVENTS = { ACTIONBAR_SLOT_CHANGED = true, UPDATE_BINDINGS = true, ACTIONBAR_PAGE_CHANGED = true,
+    UPDATE_BONUS_ACTIONBAR = true, UPDATE_SHAPESHIFT_FORM = true, SPELLS_CHANGED = true }
+events:SetScript("OnEvent", function(_, event, arg1)
+    if event == "PLAYER_REGEN_ENABLED" then
+        if OB.waitingToBuild then OB.waitingToBuild = nil OB.Build() end
+        if OB.pending then
+            OB.pending = nil
+            OB.Activate()
+            if OB.swapped then OB.ApplyPaging() end
+        end
+        if OB.lockPending then OB.UpdateLock() end
+        if OB.flyoutPending then OB.UpdateFlyoutKeys() end
+        -- (a drop in a fight went unheard out here: the drag is whatever the cursor holds now)
+        if OB.mouseControl then OB.SetDrag(GetCursorInfo() ~= nil) end
+        if OB.mousePending then OB.RefreshMouse() end
+    elseif event == "ACTIONBAR_SHOWGRID" or event == "ACTIONBAR_HIDEGRID" then
+        OB.SetDrag(event == "ACTIONBAR_SHOWGRID")
+    elseif OB.FLYOUT_EVENTS[event] then
+        if not OB.built then return end
+        if event == "ACTIONBAR_SLOT_CHANGED" then
+            if not OB.SlotKindChanged(arg1) then return end
+            OB.QueueMouse()   -- (a slot filled or emptied: its mouse follows)
+        end
+        OB.QueueFlyoutKeys()
+    elseif event == "CVAR_UPDATE" then
+        if arg1 == "lockActionBars" then OB.UpdateLock() end
+    elseif event == "ADDON_LOADED" then
+        if arg1 == "GlowingBars" then OB.RegisterGlowingBars() end
+        if arg1 == "ManaRise" and OB.built then OB.RegisterManaRise() end
+        if arg1 == "Masque" then OB.RegisterMasque() end
+    elseif event == "PLAYER_ENTERING_WORLD" or event == "NEUTRAL_FACTION_SELECT_RESULT" then
+        if OB.built then OB.LayoutCaps() end
+    end
+end)
+
+function OB.Build()
+    if OB.built or OB.tried then return OB.built end
+    if not OB.Wanted() then OB.tried = true return false end
+    if InCombatLockdown() then
+        OB.waitingToBuild = true
+        events:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return false
+    end
+    OB.tried = true
+    for _, def in ipairs(OB.BARS) do
+        local holder = MakeBar(def)
+        holder:Hide()   -- (until a layout is known: Activate)
+    end
+    for _, c in ipairs(OB.CAPS) do MakeCap(c):Hide() end
+    OB.built = true
+    -- Proc Glow and the Cooldown Manager's keys find the bars' buttons by these names (Shared.lua): ours now
+    for _, def in ipairs(OB.BARS) do
+        ns.ACTION_BAR_PREFIXES[def.n] = "FlareUI_ActionBar" .. def.n .. "Button"
+    end
+    -- the button lists already made from Blizzard's (built after a fight, past ActionBars:Init) are made again
+    if ns.ActionBars and ns.ActionBars.ForgetButtons then ns.ActionBars.ForgetButtons() end
+    if ns.ProcGlow and ns.ProcGlow.Rescan then ns.ProcGlow.Rescan() end
+    OB.HookPresses()
+    OB.HookQuickKeybind()
+    OB.HookButtonGlow()
+    OB.HookIconIntro()
+    OB.RegisterGlowingBars()
+    OB.RegisterManaRise()
+    OB.RegisterMasque()
+    OB.AddEditMode()
+    if OB.Small then OB.Small.Build() end
+    if Settings and Settings.SetOnValueChangedCallback then
+        pcall(Settings.SetOnValueChangedCallback, "lockActionBars", function() OB.UpdateLock() end)
+    end
+    for event in pairs(OB.FLYOUT_EVENTS) do events:RegisterEvent(event) end
+    events:RegisterEvent("CVAR_UPDATE")
+    events:RegisterEvent("ADDON_LOADED")
+    events:RegisterEvent("ACTIONBAR_SHOWGRID")
+    events:RegisterEvent("ACTIONBAR_HIDEGRID")
+    OB.QueueFlyoutKeys()
+
+    -- a bar switched on or off in the game's options (Action Bars), or a vehicle / override bar
+    if _G.MultiActionBar_Update then
+        hooksecurefunc("MultiActionBar_Update", function()
+            if InCombatLockdown() then OB.pending = true else OB.UpdateVisibilityAll() end
+        end)
+    end
+    events:RegisterEvent("PLAYER_REGEN_ENABLED")
+    events:RegisterEvent("PLAYER_ENTERING_WORLD")
+    events:RegisterEvent("NEUTRAL_FACTION_SELECT_RESULT")
+
+    -- LibActionButton's updates: FlareUI's own looks on top (ActionBars.lua)
+    LAB.RegisterCallback(OB, "OnButtonUpdate", function(_, button)
+        if not button.flareBar then return end
+        local action = button._state_type == "action" and button._state_action or nil
+        button.action = action
+        button:UpdateButtonArt()
+        if ns.ActionBars and ns.ActionBars.OwnButtonUpdated then ns.ActionBars.OwnButtonUpdated(button) end
+    end)
+
+    -- Visibility's Fading rows and fades reach the new frames
+    if ns.Visibility and ns.Visibility.Refresh then
+        C_Timer.After(0, function()
+            if ns.Visibility.AddEditModeSettings then ns.Visibility.AddEditModeSettings() end
+            ns.Visibility:Refresh()
+        end)
+    end
+    return true
+end

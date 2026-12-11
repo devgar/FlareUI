@@ -77,6 +77,12 @@ local buttonsByKey = {}
 local function GetButtonsForBarKey(key)
     local buttons = buttonsByKey[key]
     if buttons then return buttons end
+    -- bars 1-8: FlareUI's own buttons while they're in use (ActionBarsOwn.lua)
+    local own = ns.OwnBars and ns.OwnBars.Buttons and ns.OwnBars.Buttons(key)
+    if own then
+        buttonsByKey[key] = own
+        return own
+    end
     for _, data in ipairs(BAR_DATA) do
         if data.key == key then
             buttons = {}
@@ -92,6 +98,12 @@ local function GetButtonsForBarKey(key)
 end
 
 local allButtons
+-- the lists are built again (FlareUI's own bars were made after a list was first asked for)
+function ActionBars.ForgetButtons()
+    wipe(buttonsByKey)
+    allButtons, ActionBars.ourButtons = nil, nil
+    if ActionBars.ForgetArtButtons then ActionBars.ForgetArtButtons() end
+end
 local function GetAllActionButtons()
     if allButtons then return allButtons end
     local all = {}
@@ -105,11 +117,15 @@ end
 --------------------------------------------------
 -- 6. BUTTON ART
 --------------------------------------------------
--- Blizzard's UpdateButtonArt picks SlotArt or SlotBackground from the bar's hideBarArt flag; a
--- post-hook per button forces slot art. Bars 1-8 and pet only (the others render it badly).
-local ART_BAR_KEYS = { bar1 = true, bar2 = true, bar3 = true, bar4 = true, bar5 = true, bar6 = true, bar7 = true, bar8 = true, pet = true }
+-- Button Backdrop Art (actionbars.buttonArt, on): the brown slot backdrop with the small wings
+-- (SlotArt) behind every button of every bar: bars 1-8, pet, stance, possess and the totem bar. Off: Blizzard's plain
+-- dark slot (SlotBackground). Only the backdrop: the button's frame follows the bar's own Bar Frame Art (Blizzard's
+-- UpdateButtonArt picks both from the bar's hideBarArt; a post-hook per button sets the backdrop again after it).
+local ART_BAR_KEYS = { bar1 = true, bar2 = true, bar3 = true, bar4 = true, bar5 = true, bar6 = true, bar7 = true, bar8 = true,
+                       pet = true, stance = true, possess = true }
 
 local artButtons
+function ActionBars.ForgetArtButtons() artButtons = nil end
 local function GetAllArtButtons()
     if artButtons then return artButtons end
     local all = {}
@@ -118,76 +134,68 @@ local function GetAllArtButtons()
             for _, b in ipairs(GetButtonsForBarKey(data.key)) do table_insert(all, b) end
         end
     end
+    -- the totem bar's buttons, its summon and recall too
+    for i = 1, 12 do all[#all + 1] = _G["MultiCastActionButton" .. i] end
+    all[#all + 1] = _G.MultiCastSummonSpellButton
+    all[#all + 1] = _G.MultiCastRecallSpellButton
     if #all > 0 then artButtons = all end
     return all
 end
 
--- remembered for switching off: re-running UpdateButtonArt does not restore it on Forever
-local function SnapshotButtonArt(button)
-    if button.FlareUI_ArtOrig then return end
-    local nw, nh = button.NormalTexture:GetSize()
-    local pw, ph = button.PushedTexture:GetSize()
-    local hw, hh
-    if button.HighlightTexture then
-        hw, hh = button.HighlightTexture:GetSize()
-    end
-    local cw, ch
-    if button.CheckedTexture then
-        cw, ch = button.CheckedTexture:GetSize()
-    end
-    button.FlareUI_ArtOrig = {
-        slotArt = button.SlotArt:IsShown(), slotBg = button.SlotBackground:IsShown(),
-        normalAtlas = button.NormalTexture:GetAtlas(), normalLayer = button.NormalTexture:GetDrawLayer(), nw = nw, nh = nh,
-        pushedAtlas = button.PushedTexture:GetAtlas(), pushedLayer = button.PushedTexture:GetDrawLayer(), pw = pw, ph = ph,
-        hw = hw, hh = hh, cw = cw, ch = ch,
-    }
+-- Blizzard's bar frame, its dividers and the buttons' frames, greyed and tinted FlareUI's bronze.
+-- Only the gold action bar art: the totem bar's coloured slots and the yellow highlights keep their colours.
+ActionBars.ART_TINT = ns.PALETTE.bronze4
+function ActionBars.TintArt(tex)
+    if not (tex and tex.SetVertexColor and tex.SetDesaturated) then return end
+    tex:SetDesaturated(true)
+    local c = ActionBars.ART_TINT
+    tex:SetVertexColor(c[1], c[2], c[3])
 end
-
-local function RestoreButtonArt(button)
-    local o = button.FlareUI_ArtOrig
-    if not o then return end
-    button.SlotArt:SetShown(o.slotArt)
-    button.SlotBackground:SetShown(o.slotBg)
-    if o.normalAtlas then button:SetNormalAtlas(o.normalAtlas) end
-    button.NormalTexture:SetDrawLayer(o.normalLayer)
-    button.NormalTexture:SetSize(o.nw, o.nh)
-    if o.pushedAtlas then button:SetPushedAtlas(o.pushedAtlas) end
-    button.PushedTexture:SetDrawLayer(o.pushedLayer)
-    button.PushedTexture:SetSize(o.pw, o.ph)
-    if o.hw and button.HighlightTexture then button.HighlightTexture:SetSize(o.hw, o.hh) end
-    if o.cw and button.CheckedTexture then button.CheckedTexture:SetSize(o.cw, o.ch) end
-    button.FlareUI_ArtOrig = nil
+-- every texture of a frame (a divider's three pieces)
+function ActionBars.TintRegions(frame)
+    if not (frame and frame.GetRegions) then return end
+    for _, region in ipairs({ frame:GetRegions() }) do
+        if region.IsObjectType and region:IsObjectType("Texture") then ActionBars.TintArt(region) end
+    end
+end
+local function IsBarAtlas(tex)
+    local atlas = tex and tex.GetAtlas and tex:GetAtlas()
+    return type(atlas) == "string" and atlas:find("^UI%-HUD%-ActionBar%-IconFrame") ~= nil
+end
+-- a button's frame and its pressed frame (hidden under FlareUI's border when that is on)
+function ActionBars.TintButtonFrame(button)
+    for _, tex in ipairs({ button.NormalTexture, button.PushedTexture }) do
+        if IsBarAtlas(tex) then ActionBars.TintArt(tex) end
+    end
+end
+-- Blizzard's own bar 1 (FlareUI's bars off): its frame and the dividers it draws again on each change
+function ActionBars.TintMainBar()
+    local bar = _G.MainActionBar
+    if not bar then return end
+    ActionBars.TintArt(bar.BorderArt)
+    for _, pool in ipairs({ bar.HorizontalDividersPool or false, bar.VerticalDividersPool or false }) do
+        if pool and pool.EnumerateActive then
+            for divider in pool:EnumerateActive() do ActionBars.TintRegions(divider) end
+        end
+    end
+    if bar.UpdateDividers and not bar.FlareUI_TintHooked then
+        bar.FlareUI_TintHooked = true
+        hooksecurefunc(bar, "UpdateDividers", function()
+            local db = GetBarConfig()
+            if db and db.enabled then ActionBars.TintMainBar() end
+        end)
+    end
 end
 
 local function ApplyButtonArt(button)
     local db = GetBarConfig()
-    if not db or not db.enabled or not db.buttonArt then return end
-    if not button or not button.SlotArt or not button.SlotBackground or not button.NormalTexture or not button.PushedTexture then return end
-
-    SnapshotButtonArt(button)
-    button.SlotArt:Show()
-    button.SlotBackground:Hide()
-
-    -- read before the hook replaces UpdateButtonArt (after it, the comparison always fails)
-    local small = button.FlareUI_Small
-    if small == nil then small = SmallActionButtonMixin and button.UpdateButtonArt == SmallActionButtonMixin.UpdateButtonArt or false end
-    local w, h = 46, 45
-    if small then
-        -- The frame atlases are drawn for a 45 px button and anchored TOPLEFT. Blizzard sizes them
-        -- 35 (frame) or 46x45 (hover, checked) on the 30 px pet and possess buttons, so they hang
-        -- over the right and bottom edges. They are kept in proportion to the button instead.
-        local bw, bh = button:GetSize()
-        if not bw or bw <= 0 then bw, bh = 30, 30 end
-        w, h = bw * 46 / 45, bh
-        if button.HighlightTexture then button.HighlightTexture:SetSize(w, h) end
-        if button.CheckedTexture then button.CheckedTexture:SetSize(w, h) end
-    end
-    button:SetNormalAtlas("UI-HUD-ActionBar-IconFrame")
-    button.NormalTexture:SetDrawLayer("OVERLAY")
-    button.NormalTexture:SetSize(w, h)
-    button:SetPushedAtlas("UI-HUD-ActionBar-IconFrame-Down")
-    button.PushedTexture:SetDrawLayer("OVERLAY")
-    button.PushedTexture:SetSize(w, h)
+    if not (db and db.enabled) then return end
+    if not button then return end
+    ActionBars.TintButtonFrame(button)
+    if not (button.SlotArt and button.SlotBackground) then return end
+    local on = db.buttonArt and true or false
+    button.SlotArt:SetShown(on)
+    button.SlotBackground:SetShown(not on)
 end
 
 --------------------------------------------------
@@ -258,7 +266,35 @@ function ActionBars.FitStateArt(button, on)
     end
 end
 
+-- Bar 1 with its bar art (Bar Frame Art on), Blizzard's or FlareUI's own: the bar's frame and dividers are
+-- drawn round the bronze button frames, and FlareUI's border doesn't fit them. Those buttons keep
+-- the bronze frame; Bar Frame Art off, they take the border again (the art update re-runs SkinBorder).
+function ActionBars.KeepsBronze(button)
+    local bar = button.bar
+    if not bar or bar.hideBarArt ~= false then return false end
+    return bar == _G.MainActionBar or bar.def ~= nil   -- (FlareUI's own bars: any of them)
+end
+
+-- Button Scale, except on those bar 1 buttons: at 100% they sit in the bar's frame as Blizzard draws it
+function ActionBars.FitButtonScale(button)
+    local db = GetBarConfig()
+    if not db or not db.enabled or not button.SetScale then return end
+    local scale = tonumber(db.buttonScale) or BUTTON_SCALE
+    -- FlareUI's own bars: each bar's own (its Edit Mode dialog)
+    local own = button.bar and button.bar.def and ns.OwnBars and ns.OwnBars.ButtonScale
+    if own then scale = own(button.bar.def) / 100 end
+    scale = math.max(0.5, math.min(2, scale))
+    if ActionBars.KeepsBronze(button) then scale = 1 end
+    if math.abs((button:GetScale() or 1) - scale) < 0.0001 then return end
+    if InCombatLockdown() and button.IsProtected and button:IsProtected() then
+        ActionBars._pendingRefresh = true
+        return
+    end
+    button:SetScale(scale)
+end
+
 local function SkinBorder(button, on)
+    if on and ActionBars.KeepsBronze(button) then on = false end
     local icon = button.icon or button.Icon
     if not (icon and button.NormalTexture) then return end
     local petBar = _G.PetActionBar
@@ -390,21 +426,17 @@ local function UpdateBordersAll()
 end
 
 local function UpdateButtonArtAll()
-    local db = GetBarConfig()
-    local force = db and db.enabled and db.buttonArt
     for _, button in ipairs(GetAllArtButtons()) do
         if not button.FlareUI_ArtHooked and button.UpdateButtonArt then
             button.FlareUI_ArtHooked = true
-            button.FlareUI_Small = SmallActionButtonMixin and button.UpdateButtonArt == SmallActionButtonMixin.UpdateButtonArt or false
             hooksecurefunc(button, "UpdateButtonArt", ApplyButtonArt)
+            -- (the totem bar keeps its own Size: no Button Scale on it)
+            local name = button.GetName and button:GetName() or ""
+            if not name:find("^MultiCast") then hooksecurefunc(button, "UpdateButtonArt", ActionBars.FitButtonScale) end
         end
-        if force then
-            ApplyButtonArt(button)
-        elseif button.FlareUI_ArtForced then
-            RestoreButtonArt(button)
-        end
-        button.FlareUI_ArtForced = force or nil
+        ApplyButtonArt(button)
     end
+    ActionBars.TintMainBar()
 end
 
 --------------------------------------------------
@@ -836,7 +868,6 @@ do
         end
         local wantMenu = on and db.borderlessMenu and true or false
         local wantBags = on and db.collapsibleBags and true or false
-        local wantCollapse = wantBags
         if not (wantMenu or wantBags or hooked) then return end
         Hook()
         if not hooked then return end
@@ -846,7 +877,7 @@ do
             artTouched = wantMenu or wantBags
         end
         local was = collapsible
-        collapsible = wantCollapse
+        collapsible = wantBags
         if collapsible then
             Arrow()
             Fold(not Expanded())
@@ -860,15 +891,34 @@ do
     end
 
     -- Collapsible Micro Menu (saved under Borderless Micro Menu's switch): the frame art goes, and an arrow
-    -- beside the menu hides or shows its buttons,
-    -- kept per character. Only while the menu sits in its own box: a vehicle or a pet battle borrows it.
-    -- The arrow points where a click moves the buttons (Blizzard's bag arrow art points left at 0).
-    local micro = { on = false }
+    -- beside the menu folds it into the Game Menu button (as the bags fold into the backpack), kept per character. Blizzard's menu packs the buttons that show; the box keeps its open size
+    -- (HoldMicroBox) so the Game Menu button stays where it was. Only while the menu sits in its own box: a
+    -- vehicle or a pet battle borrows it whole.
+    -- The arrow sits on the Game Menu button's inner side, which Edit Mode's Orientation and Order decide
+    -- (PlaceMicroArrow), and points where a click moves the buttons (Blizzard's bag arrow art points left at 0).
+    local micro = { on = false, hid = {} }
     ActionBars.micro = micro
     local function MicroFolded() return ns.CharDB().microMenuFolded and true or false end
     local function MicroHome()
         local menu = _G.MicroMenu
         return menu and _G.MicroMenuContainer and menu:GetParent() == _G.MicroMenuContainer or false
+    end
+    local function MicroDefaultOrder(menu) return menu.layoutFramesGoingRight ~= false and not menu.layoutFramesGoingUp end
+    -- Folded, Blizzard shrank the box around the one button, towards the point Edit Mode saved
+    -- (often its centre), so the button jumped away. Blizzard's bag bar keeps its full length while collapsed
+    -- (GetBagBarLength counts the hidden bags): do the same, with the menu at the Game Menu button's end.
+    function ActionBars.HoldMicroBox()
+        local menu, box = _G.MicroMenu, _G.MicroMenuContainer
+        if not (menu and box and micro.on and micro.full and MicroFolded() and MicroHome() and next(micro.hid)) then return end
+        -- (kept in the menu's own scale and orientation: Edit Mode's Size or Orientation may change while folded)
+        local horizontal, scale = menu.isHorizontal ~= false, menu:GetScale()
+        local long, short = micro.full[1], micro.full[2]
+        if horizontal then box:SetSize(long * scale, short * scale) else box:SetSize(short * scale, long * scale) end
+        local edge
+        if horizontal then edge = MicroDefaultOrder(menu) and "RIGHT" or "LEFT"
+        else edge = MicroDefaultOrder(menu) and "BOTTOM" or "TOP" end
+        menu:ClearAllPoints()
+        menu:SetPoint(edge, box, edge, 0, 0)
     end
     function ActionBars.PlaceMicroArrow()
         local a, box, menu = micro.arrow, _G.MicroMenuContainer, _G.MicroMenu
@@ -876,30 +926,26 @@ do
         if not (micro.on and MicroHome()) then a:Hide() return end
         local folded = MicroFolded()
         local horizontal = menu.isHorizontal ~= false
-        local bx, by = box:GetCenter()
-        local cx, cy = UIParent:GetCenter()
+        -- the side follows Edit Mode's Order, as the bag arrow follows its Direction, never the
+        -- screen side: Default lays the buttons right (or down), so the Game Menu button, the last, ends the row
+        -- on the right (or bottom) and the others reach out the other way; Reverse is the mirror
+        local default = MicroDefaultOrder(menu)
+        -- folded, the arrow sits beside the Game Menu button (the box keeps its open size), as the bag arrow
+        -- by the backpack; open, beside the box's far end
+        local by = folded and _G.MainMenuMicroButton or box
         a:SetSize(horizontal and 10 or 16, horizontal and 16 or 10)
         a:ClearAllPoints()
         local rotation
         if horizontal then
-            -- on the right half the buttons sit against the right edge and come out to the left
             local edge, far = "RIGHT", "LEFT"
-            if (bx or 0) < (cx or 0) then edge, far = "LEFT", "RIGHT" end
-            if folded then
-                a:SetPoint(edge, box, edge, 0, 0)
-            else
-                a:SetPoint(edge, box, far, edge == "RIGHT" and -2 or 2, 0)
-            end
+            if not default then edge, far = "LEFT", "RIGHT" end
+            a:SetPoint(edge, by, far, edge == "RIGHT" and -2 or 2, 0)
             local out = edge == "RIGHT" and 0 or math.pi   -- left or right: the way they come out
             rotation = folded and out or (out + math.pi)
         else
             local edge, far = "BOTTOM", "TOP"
-            if (by or 0) > (cy or 0) then edge, far = "TOP", "BOTTOM" end
-            if folded then
-                a:SetPoint(edge, box, edge, 0, 0)
-            else
-                a:SetPoint(edge, box, far, 0, edge == "TOP" and -2 or 2)
-            end
+            if not default then edge, far = "TOP", "BOTTOM" end
+            a:SetPoint(edge, by, far, 0, edge == "TOP" and -2 or 2)
             local up, down = 3 * math.pi / 2, math.pi / 2
             local out = edge == "BOTTOM" and up or down
             rotation = folded and out or (out == up and down or up)
@@ -908,13 +954,63 @@ do
         a.Glow:SetRotation(rotation)
         a:Show()
     end
+    -- Folds (or unfolds) the menu's buttons, all but the Game Menu button. Unfolding shows only the ones the
+    -- fold hid: a button Blizzard keeps hidden (a game rule, a level gate) stays so.
+    function ActionBars.FoldMicroButtons(fold)
+        local menu, box = _G.MicroMenu, _G.MicroMenuContainer
+        local keep = _G.MainMenuMicroButton
+        local changed = false
+        if fold and not next(micro.hid) then
+            -- the open size, taken before the first button goes (HoldMicroBox keeps the box at it)
+            local w, h = box:GetSize()
+            local scale = menu:GetScale()
+            if scale <= 0 then scale = 1 end
+            if menu.isHorizontal == false then w, h = h, w end
+            micro.full = { w / scale, h / scale }   -- long side, short side, at scale 1
+        end
+        for _, button in ipairs({ menu:GetChildren() }) do
+            if button.layoutIndex and button ~= keep then
+                if fold then
+                    if not button.FlareUI_MicroFold then
+                        button.FlareUI_MicroFold = true
+                        -- Blizzard shows a button again (UpdateMicroButtons, a level up): folded, it goes again
+                        button:HookScript("OnShow", function(self)
+                            if micro.on and MicroFolded() and MicroHome() and not micro.busy then
+                                micro.hid[self] = true
+                                self:Hide()
+                                micro.busy = true
+                                _G.MicroMenuContainer:Layout()
+                                micro.busy = nil
+                            end
+                        end)
+                    end
+                    if button:IsShown() then
+                        micro.hid[button] = true
+                        button:Hide()
+                        changed = true
+                    end
+                elseif micro.hid[button] then
+                    micro.hid[button] = nil
+                    button:Show()
+                    changed = true
+                end
+            end
+        end
+        if changed and not micro.busy then
+            micro.busy = true
+            if MicroHome() then box:Layout() elseif menu.MarkDirty then menu:MarkDirty() end
+            micro.busy = nil
+        end
+    end
     function ActionBars.ApplyMicroFold(on)
         local menu, box = _G.MicroMenu, _G.MicroMenuContainer
         if not (menu and box) then return end
         micro.on = on and true or false
         if micro.on and not micro.arrow then
             local a = CreateFrame("Button", "FlareUI_MicroMenuToggle", box)
-            a:SetFrameLevel(box:GetFrameLevel() + 60)
+            -- above FlareUI's own bars too (bar 1 at 160, the gryphons at 501): the menu snapped
+            -- beside bar 1 put the arrow under its buttons
+            a:SetFrameLevel(math.max(box:GetFrameLevel() + 60, 510))
             a.Art = a:CreateTexture(nil, "ARTWORK")
             a.Art:SetAtlas("bag-arrow")
             a.Art:SetSize(10, 16)
@@ -937,30 +1033,22 @@ do
         end
         if micro.on and not micro.hooked then
             micro.hooked = true
-            -- Blizzard shows the menu again after a pet battle or a vehicle: folded, it goes again
-            menu:HookScript("OnShow", function(self)
-                if micro.on and MicroFolded() and MicroHome() then micro.hidByUs = true self:Hide() end
-            end)
-            -- (back home without a Show, after a pet battle: the box lays itself out again)
+            -- the box lays itself out again (back home after a pet battle or a vehicle, a button added)
             hooksecurefunc(box, "Layout", function()
-                if micro.on and MicroFolded() and MicroHome() and menu:IsShown() then micro.hidByUs = true menu:Hide() end
+                if not micro.busy then ActionBars.FoldMicroButtons(micro.on and MicroFolded() and MicroHome()) end
+                ActionBars.HoldMicroBox()
                 ActionBars.PlaceMicroArrow()
             end)
-            -- Gamepad Mode hides the menu itself: then it is Blizzard's hide, never ours to undo
-            for _, fn in ipairs({ "MainActionBar_InitializeGamepad", "MainActionBar_UnInitializeMKB" }) do
-                if _G[fn] then hooksecurefunc(fn, function() micro.hidByUs = nil end) end
+            -- the menu lays out alone too (MarkDirty), and anchors itself to a corner of the box again
+            if menu.Layout then hooksecurefunc(menu, "Layout", ActionBars.HoldMicroBox) end
+            -- a vehicle or a pet battle borrows the menu: whole there, folded again back home
+            for _, fn in ipairs({ "OverrideMicroMenuPosition", "ResetMicroMenuPosition" }) do
+                if menu[fn] then hooksecurefunc(menu, fn, function() ActionBars.ApplyMicroFold(micro.on) end) end
             end
         end
-        if MicroHome() then
-            if micro.on and MicroFolded() then
-                if menu:IsShown() then micro.hidByUs = true end
-                menu:Hide()
-            elseif micro.hidByUs then
-                -- unfolded, or the switch turned off: back only if FlareUI hid it (Gamepad Mode hides it too)
-                micro.hidByUs = nil
-                menu:Show()
-            end
-        end
+        -- (the menu itself is never hidden: Gamepad Mode's own hide stays Blizzard's)
+        ActionBars.FoldMicroButtons(micro.on and MicroFolded() and MicroHome())
+        ActionBars.HoldMicroBox()
         ActionBars.PlaceMicroArrow()
     end
 end
@@ -982,14 +1070,20 @@ local KEY_SHORT = {
     { "INSERT", "Ins" }, { "HOME", "Hm" }, { "END", "En" },
 }
 
+-- (each binding's short name is worked out once: the buttons ask again on every update of theirs)
+ActionBars.shortKeys = {}
 local function ShortenKey(key)
     if not key or key == "" then return key end
+    local known = ActionBars.shortKeys[key]
+    if known then return known end
+    local whole = key
     key = key:upper()
     key = key:gsub(" ", "")
     key = key:gsub("BUTTON(%d+)", "M%1")
     for _, rule in ipairs(KEY_SHORT) do
         key = key:gsub(rule[1], rule[2])
     end
+    ActionBars.shortKeys[whole] = key
     return key
 end
 
@@ -1100,6 +1194,24 @@ local function UpdateButtonText(button, redraw)
         ns.ApplyShadow(count, font)
     end
 
+    -- Cooldown Numbers (Fonts): the game's countdown on the cooldown swipe. Size Automatic keeps the game's size
+    local cooldown = button.cooldown
+    local countdown = cooldown and cooldown.GetCountdownFontString and cooldown:GetCountdownFontString()
+    local cdFont = db.cooldownFont
+    if countdown and cdFont then
+        if not countdown.FlareUI_GameSize then
+            local _, size = countdown:GetFont()
+            countdown.FlareUI_GameSize = canaccessvalue(size) and type(size) == "number" and size > 0 and size or 16
+        end
+        local path, size, flags = FontArgs(cdFont)
+        if (size or 0) > 0 then
+            ns.SetFont(countdown, path, size, flags)
+        else
+            ns.SetFontUnscaled(countdown, path, countdown.FlareUI_GameSize, flags)
+        end
+        ns.ApplyShadow(countdown, cdFont)
+    end
+
     local name = button.Name
     if name then
         if db.hideMacroText then
@@ -1141,13 +1253,7 @@ function ActionBars.DrawSampleButton(b, icon, macro, skin)
     else
         b.icon:Hide()
     end
-    if db.buttonArt then
-        ApplyButtonArt(b)
-    elseif not icon then
-        -- an empty slot without the art: its border stays, the background goes
-        if b.SlotArt then b.SlotArt:Hide() end
-        if b.SlotBackground then b.SlotBackground:Hide() end
-    end
+    ApplyButtonArt(b)
     if b.NormalTexture then b.NormalTexture:SetAlpha(1) end
     if skin == nil then skin = db.flareBorders and true or false end
     SkinBorder(b, skin)
@@ -1163,13 +1269,10 @@ end
 -- Post-hooks on UpdateUsable and ActionButton_UpdateRangeIndicator reuse the values Blizzard passed,
 -- so nothing is polled; a repeated colour writes nothing.
 --------------------------------------------------
--- the untinted look (the states' tints come from the Status Colours palette: ActionBars.PaintStatus)
-local STATE_TINT = {
-    normal   = { 1, 1, 1 },
-}
-
--- what Blizzard's UpdateUsable paints (ActionButton.lua), for switching the colours off
+-- what Blizzard's UpdateUsable paints (ActionButton.lua), for switching the colours off: Range Check Off keeps the
+-- game's blue for no mana and grey for unusable
 local BLIZZARD_TINT = {
+    normal   = { 1, 1, 1 },
     mana     = { 0.5, 0.5, 1 },
     unusable = { 0.4, 0.4, 0.4 },
 }
@@ -1212,7 +1315,7 @@ ActionBars.STATUS_PALETTES = {
     blizzard = { range = { 0.8, 0.1, 0.1, 1 }, mana = { 0.5, 0.5, 1, 1 }, unusable = { 0.4, 0.4, 0.4, 1 },
                  cooldown = { 1, 1, 1, 0 } },
 }
--- Disabled leaves the buttons' colours to Blizzard: it is saved as colors.enableRange false (the
+-- Range Check Off ("disabled") leaves the buttons' colours to Blizzard: it is saved as colors.enableRange false (the
 -- older Status Colouring switch off), which a setup from before the palettes reads as
 function ActionBars.StatusPalette()
     local db = GetBarConfig()
@@ -1222,7 +1325,7 @@ function ActionBars.StatusPalette()
     if colors and colors.enableRange == false then return "disabled" end
     return "flareui"
 end
--- picks a palette: the colours paint on any but Disabled
+-- picks a palette: the colours paint on any but Range Check Off
 function ActionBars.SetStatusPalette(p, base)
     local db = GetBarConfig()
     if not db then return end
@@ -1268,7 +1371,7 @@ function ActionBars.PaintStatus(icon, state, desaturate)
     end
 end
 
-local function ApplyStateColor(button, state)
+local function PaintStateColor(button, state)
     if button.FlareUI_ColorState == state then return end
     button.FlareUI_ColorState = state
     ActionBars.painted[button] = true
@@ -1288,8 +1391,8 @@ local function ApplyStateColor(button, state)
         desaturate = db and db.colors and db.colors.unusable and db.colors.unusable.desaturate or false
     end
     if state == "normal" or not ActionBars.STATUS_PALETTES.flareui[state] then
-        local tint = STATE_TINT[state] or STATE_TINT.normal
-        icon:SetVertexColor(tint[1], tint[2], tint[3], 1)
+        -- untinted (the states' tints come from the Status Colours palette: ActionBars.PaintStatus)
+        icon:SetVertexColor(1, 1, 1, 1)
     else
         ActionBars.PaintStatus(icon, state, desaturate)
     end
@@ -1302,6 +1405,12 @@ local function ApplyStateColor(button, state)
         end
     end
 end
+-- (FlareUI's own paint: an own button's icon hook below leaves it alone)
+local function ApplyStateColor(button, state)
+    button.FlareUI_InPaint = true
+    PaintStateColor(button, state)
+    button.FlareUI_InPaint = nil
+end
 
 local OnUpdateUsable
 
@@ -1311,7 +1420,7 @@ local function RefreshButtonColor(button)
         -- switched off: Blizzard's own look until its next update
         if button.FlareUI_ColorState then
             if button.FlareUI_ColorState ~= "locked" and button.icon then
-                local tint = BLIZZARD_TINT[button.FlareUI_Usable] or STATE_TINT.normal
+                local tint = BLIZZARD_TINT[button.FlareUI_Usable] or BLIZZARD_TINT.normal
                 button.icon:SetVertexColor(tint[1], tint[2], tint[3], 1)
                 ActionBars.PaintCooldownGrey(button.icon, CooldownDims(button))
             end
@@ -1324,6 +1433,10 @@ local function RefreshButtonColor(button)
         button.FlareUI_UsableSkipped = nil
         OnUpdateUsable(button)
     end
+    -- FlareUI's own bars: LibActionButton keeps the range answer itself (button.outOfRange, from the game's
+    -- ACTION_RANGE_CHECK_UPDATE) and repaints after each change; the answer read when the action changed
+    -- went stale, so out-of-range buttons stayed uncoloured
+    if button.flareBar then button.FlareUI_OutOfRange = button.outOfRange == true end
     local usable = button.FlareUI_Usable or "normal"
     if usable == "normal" and button.FlareUI_OutOfRange then usable = "range" end
     ApplyStateColor(button, usable)
@@ -1478,10 +1591,59 @@ OnUpdateUsable = function(button, action, isUsable, notEnoughMana)
     RefreshButtonColor(button)
 end
 
+-- Show Spell Rank (actionbars.showSpellRank, off): a spell below the best rank you know shows its rank's number in
+-- the top left corner, in the Counts font (the radials' RM.LowRank). The best rank shows nothing.
+function ActionBars.PaintRank(button)
+    local db = GetBarConfig()
+    local rank
+    local RM = ns.RadialMenu
+    if db and db.enabled and db.showSpellRank and RM and RM.LowRank then
+        local slot = button.action
+        if canaccessvalue(slot) and type(slot) == "number" then
+            local kind, id = GetActionInfo(slot)
+            if canaccessvalue(kind) and kind == "spell" and canaccessvalue(id) then rank = RM.LowRank(id) end
+        end
+    end
+    local text = button.FlareUI_Rank
+    if not rank then
+        if text then text:Hide() end
+        return
+    end
+    if not text then
+        text = button:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+        text:SetPoint("TOPLEFT", button, "TOPLEFT", 3, -3)
+        button.FlareUI_Rank = text
+    end
+    local font = db.countFont or {}
+    ns.SetFont(text, FontArgs(font))
+    ns.ApplyShadow(text, font)
+    text:SetText(rank)
+    text:Show()
+end
+function ActionBars.PaintRankAll()
+    for _, button in ipairs(GetAllActionButtons()) do ActionBars.PaintRank(button) end
+end
+-- a rank learned (or the book read for the first time): every button again, once for the lot
+do
+    local watch, queued = CreateFrame("Frame"), false
+    watch:RegisterEvent("SPELLS_CHANGED")
+    watch:SetScript("OnEvent", function()
+        local db = GetBarConfig()
+        if queued or not (db and db.enabled and db.showSpellRank) then return end
+        queued = true
+        C_Timer.After(0.2, function()
+            queued = false
+            if ns.RadialMenu and ns.RadialMenu.ForgetRanks then ns.RadialMenu.ForgetRanks() end
+            ActionBars.PaintRankAll()
+        end)
+    end)
+end
+
 -- A button's action changed (page, stance, form, a spell dragged in): Blizzard turns range checking
 -- on for the new action but doesn't say whether it's in range until it next changes, so the old
 -- answer would tint the new spell. Read it now.
 local function OnUpdateAction(button)
+    ActionBars.PaintRank(button)
     local slot = button.action
     if not (canaccessvalue(slot) and type(slot) == "number") then return end
     local out = false
@@ -1655,11 +1817,18 @@ local function OwnsButton(button)
     return not gamepad
 end
 
+-- the shortest cooldown that flashes as it ends: longer than a global cooldown, and Flash When Ready's
+-- Minimum Cooldown on the bars (the Fake Cooldown Manager's buttons always flash)
+function ActionBars.FlashSpan(button, db)
+    if fcmButtons[button] then return GCD_SPAN end
+    return math.max(GCD_SPAN, tonumber(db and db.flashMinimum) or 0)
+end
+
 local function OnUpdateCooldown(button)
     local slot = button.action
     if not (button.icon and OwnsButton(button) and canaccessvalue(slot) and type(slot) == "number") then return end
     local db = GetBarConfig()
-    local watch = db and db.enabled and (fcmButtons[button] or DimsOnCooldown(db))
+    local watch = db and db.enabled and (fcmButtons[button] or DimsOnCooldown(db) or db.flashReady)
     if not watch and not button.FlareUI_OnCD then return end
 
     local onCD, id = false, nil
@@ -1681,7 +1850,8 @@ local function OnUpdateCooldown(button)
         if not (armedAt and same) then button.FlareUI_OnCD = now end
     elseif armedAt then
         button.FlareUI_OnCD = nil
-        if same and fcmButtons[button] and now - armedAt >= GCD_SPAN and now >= burstQuietUntil then
+        -- (Flash When Ready, off: the same burst on every bar's buttons)
+        if same and (fcmButtons[button] or db.flashReady) and now - armedAt >= ActionBars.FlashSpan(button, db) and now >= burstQuietUntil then
             PlayBurst(button)
         end
     end
@@ -1738,7 +1908,10 @@ local function ApplyClickthroughToBar(key, enabled)
         ActionBars._pendingRefresh = true
         return false
     end
-    for _, btn in ipairs(GetButtonsForBarKey(key)) do btn:EnableMouse(not enabled) end
+    for _, btn in ipairs(GetButtonsForBarKey(key)) do
+        -- (FlareUI's own buttons keep their empty-slot rule: an empty slot takes no click, ActionBarsOwn.lua)
+        if btn.flareSetClickThrough then btn:flareSetClickThrough(enabled) else btn:EnableMouse(not enabled) end
+    end
     return true
 end
 
@@ -1775,7 +1948,7 @@ end
 -- Fake CM Setup Mode (session only): the FCM bars take clicks and show
 function ns.ToggleFCMSetupMode()
     if InCombatLockdown() then
-        print("|cffff0000FlareUI:|r " .. L["Cannot toggle setup mode in combat."])
+        ns.Print(L["Setup Mode can't change in combat."], true)
         return
     end
     -- never with the module off (it must leave Blizzard's buttons alone) or no bar picked
@@ -1783,7 +1956,7 @@ function ns.ToggleFCMSetupMode()
     if not (db and db.enabled and ns.FCMActive()) then return end
     local on = not ActionBars.fcm.unlockMode
     ActionBars:SetFCM_UnlockMode(on)
-    print("|cff00ff00FlareUI:|r " .. (on and L["Fake CM setup mode on."] or L["Fake CM setup mode off."]))
+    ns.Print((on and L["Fake Cooldown Manager Setup Mode on."] or L["Fake Cooldown Manager Setup Mode off."]))
 end
 
 function ActionBars:SetFCM_UnlockMode(enabled)
@@ -1956,7 +2129,7 @@ function FlushRanks()
     ActionBars.PlaceRanks()
 end
 
--- Planned slot moves, placed all in one go (as EnhanceQoL's AutoRankUp does). A fight or a full cursor
+-- Planned slot moves, placed all in one go. A fight or a full cursor
 -- stops them; OnCombatEnd and the cursor wait (FlushRanks) carry on, before anything new is planned, so a
 -- rank learned meanwhile is planned from the slot as it now is. rankMoves: { slot, new spell, old spell }
 ActionBars.rankMoves = {}
@@ -2159,8 +2332,21 @@ local PAGE_SNIPPET = [[
 ]]
 local classPager
 
-function ActionBars.DruidPagerLoaded()
-    return C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("DruidActionBarPager") and true or false
+-- the class's paging driver for the toggles that are on, or nil
+function ActionBars.ClassPagingDriver()
+    local db = GetBarConfig()
+    if not db then return nil end
+    local _, class = UnitClass("player")
+    local paging = CLASS_PAGING[class]
+    if not paging then return nil end
+    local on = db.enabled and db[paging.key]
+    -- a class whose default is paged by FlareUI too (druids' Prowl): the pager runs either way
+    local driver = on and paging.driver or (db.enabled and paging.offDriver) or nil
+    if paging.formKey and db.enabled and db[paging.formKey] then
+        driver = on and paging.bothDriver or paging.formDriver
+    end
+    if class == "DRUID" and driver then driver = ActionBars.WithDruidForms(driver, paging.formKey and db[paging.formKey]) end
+    return driver
 end
 
 -- out of combat (secure frames)
@@ -2184,21 +2370,12 @@ local function ApplyClassPaging()
         if db.stealthPaging == false then db.keepStealthPage = true end
         db.stealthPaging = nil
     end
-    local _, class = UnitClass("player")
-    local paging = CLASS_PAGING[class]
-    if not paging then return end
-    local on = db.enabled and db[paging.key]
-    -- a class whose default is paged by FlareUI too (druids' Prowl): the pager runs either way
-    local driver = on and paging.driver or (db.enabled and paging.offDriver) or nil
-    if paging.formKey and db.enabled and db[paging.formKey] then
-        driver = on and paging.bothDriver or paging.formDriver
+    -- FlareUI's own bars page bar 1 themselves (ActionBarsPaging.lua OB.ApplyPaging)
+    if ns.OwnBars and ns.OwnBars.Active and ns.OwnBars.Active() then
+        if ns.OwnBars.swapped then ns.OwnBars.ApplyPaging() end
+        return
     end
-    if class == "DRUID" and driver then driver = ActionBars.WithDruidForms(driver, paging.formKey and db[paging.formKey]) end
-    -- DruidActionBarPager pages a druid's bars itself, writing "actionpage" on the same bar 1
-    -- buttons (its UI/Snippets.lua): two pagers fight and the bar ends up on the wrong page. It does the job
-    -- FlareUI's druid paging does, so FlareUI steps aside while it's loaded
-    if class == "DRUID" and ActionBars.DruidPagerLoaded() then driver = nil end
-    ActionBars.pagerDriver = driver
+    local driver = ActionBars.ClassPagingDriver()
     if driver and not classPager then
         classPager = CreateFrame("Frame", nil, UIParent, "SecureHandlerStateTemplate")
         for n, button in ipairs(GetButtonsForBarKey("bar1")) do classPager:SetFrameRef("b" .. n, button) end
@@ -2222,7 +2399,8 @@ ActionBars.formWatch = CreateFrame("Frame")
 ActionBars.formWatch:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
 ActionBars.formWatch:SetScript("OnEvent", function()
     local _, class = UnitClass("player")
-    if class ~= "DRUID" or not classPager then return end
+    local own = ns.OwnBars and ns.OwnBars.swapped
+    if class ~= "DRUID" or not (classPager or own) then return end
     local db = GetBarConfig()
     local paging = CLASS_PAGING.DRUID
     local want = db and ActionBars.WithDruidForms("default", paging.formKey and db[paging.formKey]) or "default"
@@ -2255,6 +2433,13 @@ do
     -- the warrior or rogue toggle holding page 1 right now: the driver's own conditions
     local HOLDS_PAGE_ONE = { WARRIOR = "noStancePaging", ROGUE = "keepStealthPage" }
     local function HoldingPageOne()
+        -- FlareUI's own bar 1 (its pages set in Edit Mode, any class): page 1 shown while the game has a bonus bar
+        if ns.OwnBars and ns.OwnBars.Active and ns.OwnBars.Active() then
+            if not (ns.OwnBars.MainShownPage and ns.OwnBars.MainShownPage() == 1) then return false end
+            if not C_ActionBar.HasBonusActionBar() or GetActionBarPage() ~= 1 then return false end
+            return not (C_ActionBar.HasOverrideActionBar() or C_ActionBar.HasVehicleActionBar()
+                or C_ActionBar.HasTempShapeshiftActionBar() or (HasPossessBar and HasPossessBar()))
+        end
         if not classPager then return false end
         local db = GetBarConfig()
         local _, class = UnitClass("player")
@@ -2353,6 +2538,10 @@ function ActionBars:Refresh(event)
     UpdateButtonArtAll()
     UpdateBordersAll()
     UpdateActiveAll()
+    if ns.OwnBars and ns.OwnBars.Active and ns.OwnBars.Active() then
+        ActionBars.OwnButtonColors()
+        ActionBars.WatchOwnCooldowns()
+    end
     ActionBars.SetupPetAutoCast()
     SetupRangeColors()
     SetupCooldowns()
@@ -2369,8 +2558,9 @@ function ActionBars:Refresh(event)
 
     local buttons = GetAllActionButtons()
     for _, btn in ipairs(buttons) do
-        btn:SetScale(math.max(0.5, math.min(2, tonumber(db.buttonScale) or BUTTON_SCALE)))
+        ActionBars.FitButtonScale(btn)
         UpdateButtonText(btn)
+        ActionBars.PaintRank(btn)
         -- one-off repaint; the hooks keep it current
         OnUpdateUsable(btn)
         OnUpdateCooldown(btn)
@@ -2402,6 +2592,9 @@ end
 local function ApplyTotemScale()
     local bar, db = _G.MultiCastActionBarFrame, GetBarConfig()
     if not (bar and db and db.enabled) then return end
+    -- FlareUI's own totem bar holds Blizzard's parts: it lays itself out at this Scale (ActionBarsSmall.lua)
+    local own = ns.OwnBars and ns.OwnBars.Small
+    if own and own.holders.totem and own.holders.totem.took then own.Layout(own.BY_KEY.totem) return end
     local scale = (db.totemScale or 100) / 100
     if scale == 1 and not bar.FlareUI_Scaled then return end
     if InCombatLockdown() then ActionBars._pendingTotemScale = true return end
@@ -2480,12 +2673,16 @@ function ActionBars:Init()
     local db = GetBarConfig()
     if not db or not db.enabled then return end
 
+    -- FlareUI's own bars 1-8 first (ActionBarsOwn.lua): every list below then holds their buttons
+    if ns.OwnBars and ns.OwnBars.Build and ns.OwnBars.Build() then ActionBars.ForgetButtons() end
+
     self:Refresh()
     ApplyBagBarSize()
 
-    -- hooked per button: the mixin's functions are copied onto each frame
+    -- hooked per button: the mixin's functions are copied onto each frame (FlareUI's own buttons report
+    -- through LibActionButton instead: ActionBars.OwnButtonUpdated)
     for _, btn in ipairs(GetAllActionButtons()) do
-        if not btn.FlareUI_ButtonHooked then
+        if not btn.FlareUI_ButtonHooked and not btn.flareBar then
             btn.FlareUI_ButtonHooked = true
             if btn.UpdateHotkeys then ActionBars:SecureHook(btn, "UpdateHotkeys", UpdateHotkeyText) end
             -- (the pet bar's buttons set theirs in SetHotkeys: the range dot as on the others)
@@ -2509,6 +2706,83 @@ function ActionBars:Init()
     self:RegisterEvent("UPDATE_EXTRA_ACTIONBAR", "OnExtraActionBarUpdate")
     self:RegisterEvent("UPDATE_BINDINGS", "OnBindingsUpdate")
     self:RegisterEvent("LEARNED_SPELL_IN_SKILL_LINE", "OnSpellLearned")
+end
+
+--------------------------------------------------
+-- 13d. FLAREUI'S OWN BUTTONS (ActionBarsOwn.lua): LibActionButton updates a button (a new action, page or
+-- state), then FlareUI's looks go on as they do after Blizzard's updates: range, equipped border, keys, cooldown
+-- dim. Its icon colours (range, mana) are FlareUI's Status Colours.
+--------------------------------------------------
+function ActionBars.OwnButtonUpdated(button)
+    local db = GetBarConfig()
+    if not (db and db.enabled) then return end
+    if not button.FlareUI_OwnCDHooked and button.cooldown then
+        button.FlareUI_OwnCDHooked = true
+        button.cooldown:HookScript("OnCooldownDone", OnCooldownDone)
+    end
+    -- LibActionButton repaints the icon on its own usable and range updates (its fixed grey, with no callback):
+    -- FlareUI's Status Colours go back on top
+    if not button.FlareUI_OwnTintHooked and button.icon then
+        button.FlareUI_OwnTintHooked = true
+        hooksecurefunc(button.icon, "SetVertexColor", function()
+            if button.FlareUI_InPaint then return end
+            if not button.FlareUI_ColorState then return end   -- (Range Check Off keeps LibActionButton's grey and blue)
+            button.FlareUI_ColorState = nil
+            OnUpdateUsable(button)
+        end)
+    end
+    OnUpdateAction(button)
+    OnUpdateUsable(button)
+    OnUpdateCooldown(button)
+    if not button.flareSameMacro then UpdateHotkeyText(button) end   -- (ActionBarsOwn.lua, WatchSlot)
+    if ActionBars.PaintEquipped then ActionBars.PaintEquipped(button) end
+end
+
+-- LibActionButton's range and mana tints in FlareUI's Status Colours (Blizzard's with them off)
+function ActionBars.OwnButtonColors()
+    local buttons = {}
+    for i = 1, 8 do
+        local own = ns.OwnBars and ns.OwnBars.Buttons and ns.OwnBars.Buttons("bar" .. i)
+        if own then for _, b in ipairs(own) do buttons[#buttons + 1] = b end end
+    end
+    if #buttons == 0 then return end
+    local db = GetBarConfig()
+    local on = db and db.colors and db.colors.enableRange
+    local range = on and ActionBars.StatusColor("range") or ActionBars.STATUS_PALETTES.blizzard.range
+    local mana = on and ActionBars.StatusColor("mana") or ActionBars.STATUS_PALETTES.blizzard.mana
+    if not (range[1] and mana[1]) then return end
+    -- Range Check Off: out of range reddens only the keybind, as on Blizzard's buttons; the whole icon only with
+    -- a palette
+    local coloring = on and "button" or "hotkey"
+    for _, button in ipairs(buttons) do
+        local config = button.config
+        local colors = config and config.colors
+        if colors and (colors.range[1] ~= range[1] or colors.range[2] ~= range[2] or colors.range[3] ~= range[3]
+            or colors.mana[1] ~= mana[1] or colors.mana[2] ~= mana[2] or colors.mana[3] ~= mana[3]
+            or config.outOfRangeColoring ~= coloring) then
+            config.colors = { range = { range[1], range[2], range[3] }, mana = { mana[1], mana[2], mana[3] } }
+            config.outOfRangeColoring = coloring
+            button:UpdateConfig(config)
+        end
+    end
+end
+
+-- the game's cooldown updates reach FlareUI's own buttons too (Blizzard's hook only fires for its own).
+-- Only the action bar cooldown event: Blizzard's buttons and the button library update a slot's cooldown
+-- on it alone, so the dim and the ready burst follow the same reads as on Blizzard's bars. The spell
+-- cooldown event fires as often again and adds nothing for an action slot; a cooldown that ends with no
+-- event is read again by OnCooldownDone.
+do
+    local cdEvents = CreateFrame("Frame")
+    cdEvents:SetScript("OnEvent", function()
+        for i = 1, 8 do
+            local own = ns.OwnBars and ns.OwnBars.Buttons and ns.OwnBars.Buttons("bar" .. i)
+            if own then for _, b in ipairs(own) do OnUpdateCooldown(b) end end
+        end
+    end)
+    function ActionBars.WatchOwnCooldowns()
+        cdEvents:RegisterEvent("ACTIONBAR_UPDATE_COOLDOWN")
+    end
 end
 
 --------------------------------------------------
@@ -2567,6 +2841,8 @@ end
 --------------------------------------------------
 ActionBars.CAPS_LEVEL = 501
 function ActionBars.RaiseEndCaps()
+    -- (FlareUI's own gryphons and page number sit over the keys already: ActionBarsOwn.lua)
+    if ns.OwnBars and ns.OwnBars.Active and ns.OwnBars.Active() then return true end
     local bar = _G.MainActionBar
     local caps = bar and bar.EndCaps
     if not (caps and caps.SetFrameLevel) then return false end

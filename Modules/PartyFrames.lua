@@ -175,7 +175,8 @@ local PREVIEW_CLASS_RGB = {
 local PREVIEW_POWER = { WARRIOR = "RAGE", PRIEST = "MANA", WARLOCK = "MANA", HUNTER = "MANA", ROGUE = "ENERGY" }
 local PREVIEW_POWER_RGB = { MANA = { 0, 0, 1 }, RAGE = { 1, 0, 0 }, ENERGY = { 1, 1, 0 } }
 local DISPEL_TYPES = { "Magic", "Curse", "Poison", "Disease" }
-local DISPEL_RGB = { Magic = { 0.20, 0.60, 1.00 }, Curse = { 0.60, 0.00, 1.00 }, Poison = { 0.00, 0.60, 0.00 }, Disease = { 0.60, 0.40, 0.00 } }
+-- vivid, and as far from the class colours as each type's own colour goes: a whole health bar can wear them
+local DISPEL_RGB = { Magic = { 0.10, 0.10, 1.00 }, Curse = { 0.88, 0.00, 1.00 }, Poison = { 0.44, 1.00, 0.00 }, Disease = { 0.63, 0.25, 0.00 } }
 -- sample auras for tiles without aura containers (the raid frames' Edit Mode samples)
 local SAMPLE_BUFF_ICONS = { "Interface\\Icons\\Spell_Holy_Renew", "Interface\\Icons\\Spell_Nature_Rejuvenation", "Interface\\Icons\\Spell_Holy_PowerWordShield" }
 local SAMPLE_DEBUFF_ICONS = { "Interface\\Icons\\Spell_Shadow_ShadowWordPain", "Interface\\Icons\\Spell_Fire_Immolation", "Interface\\Icons\\Ability_Creature_Poison_02" }
@@ -295,7 +296,7 @@ function PF.TileAmountDefault()
 end
 PF.TILE_MAX = 16   -- as the unit frames' Max Buffs / Max Debuffs
 function PF.TileAmount(st, isDebuff)
-    local v = st and (isDebuff and st.debuffAmount or st.buffAmount)
+    local v = st and st[isDebuff and "debuffAmount" or "buffAmount"]   -- (an unset Max Debuffs takes the default, not Max Buffs)
     if type(v) ~= "number" then return PF.TileAmountDefault() end
     return math_max(1, math.min(PF.TILE_MAX, math_floor(v + 0.5)))
 end
@@ -310,7 +311,7 @@ end
 
 PF.OTHER_SIDE = { ABOVE = "ABOVE_RIGHT", ABOVE_RIGHT = "ABOVE", BELOW = "BELOW_RIGHT", BELOW_RIGHT = "BELOW" }
 -- Returns how many a lane holds, how many to a row and, where Max Buffs / Max Debuffs count, the row's room
-local function AuraFit(st, pos, f)
+local function AuraFit(st, pos, f, raw)
     local size = PlaceAuraSize(st, pos)
     local function PerRow(lineSize)
         return math_max(2, math_floor((math_max(size, lineSize) + AURA_SPACING) / (size + AURA_SPACING)))
@@ -336,8 +337,57 @@ local function AuraFit(st, pos, f)
         lineSize = math_floor((st.width or 200) / 2) - K.INSET - 4
     end
     local perRow = PerRow(lineSize)
-    if amount then return PF.TileAmount(st, st.debuffs == pos), perRow, lineSize end
+    if amount then
+        perRow, lineSize = PF.CapRow(st, pos, size, perRow, lineSize, raw)
+        return PF.TileAmount(st, st.debuffs == pos), perRow, lineSize
+    end
     return perRow, perRow
+end
+
+-- BUFFS PER ROW / DEBUFFS PER ROW beside the frame (the unit frames' rows, UnitFrames.lua
+-- UF.PerRowSetting): a kind's set number narrows its place's row; a place both kinds share takes the
+-- wider. Unset, or raw (the slider's top): as many as fit, as before. The rows below follow (LanesExtent).
+function PF.PerRow(st, isDebuff, fit)
+    local v = st and st[isDebuff and "debuffPerRow" or "buffPerRow"]   -- (not "a and b or c": an unset debuffPerRow would read the buffs')
+    if type(v) ~= "number" then return fit end
+    return math_max(1, math.min(fit, math_floor(v + 0.5)))
+end
+function PF.CapRow(st, pos, size, fit, lineSize, raw)
+    if raw then return fit, lineSize end
+    local per
+    if st.buffs == pos and type(st.buffPerRow) == "number" then per = PF.PerRow(st, false, fit) end
+    if st.debuffs == pos and type(st.debuffPerRow) == "number" then per = math_max(per or 0, PF.PerRow(st, true, fit)) end
+    -- (a kind that keeps filling the row keeps the whole row)
+    if not per or (st.buffs == pos and st.debuffs == pos and (type(st.buffPerRow) ~= "number" or type(st.debuffPerRow) ~= "number")) then
+        return fit, lineSize
+    end
+    return per, math.min(lineSize, per * (size + AURA_SPACING) - AURA_SPACING)
+end
+-- The slider's top: how many fit in one row of the kind's place now; an inside place (a fixed grid) has none
+function PF.RowFit(st, isDebuff, f)
+    local pos = st and st[isDebuff and "debuffs" or "buffs"]
+    if not (pos and EDGE_PLACES[pos]) then return nil end
+    local _, fit = AuraFit(st, pos, f, true)
+    return fit
+end
+-- st(): the tile settings; tile(): a frame to measure (the ring's room), or nil
+function PF.PerRowSetting(st, tile, setS, isDebuff)
+    local key = isDebuff and "debuffPerRow" or "buffPerRow"
+    local function Fit() return math_max(2, PF.RowFit(st(), isDebuff, tile()) or 2) end
+    local apply = setS(key)
+    return ns.WithLiveMax({
+        name = isDebuff and L["Debuffs per Row"] or L["Buffs per Row"], kind = LEM.SettingType.Slider,
+        default = Fit(), minValue = 1, maxValue = Fit(), valueStep = 1, liveMax = Fit,
+        get = function() return PF.PerRow(st(), isDebuff, Fit()) end,
+        set = function(layoutName, value, fromReset)
+            -- the top (or a reset): unset, so the row keeps filling up as the frame or icons change
+            if fromReset or type(value) ~= "number" or value >= Fit() then value = nil end
+            apply(layoutName, value)
+        end,
+        -- inside the frame the icons sit in a fixed grid
+        hidden = function() return PF.RowFit(st(), isDebuff, tile()) == nil end,
+        desc = isDebuff and L["How many debuffs go in one row. At the top, as many as fit."]
+            or L["How many buffs go in one row. At the top, as many as fit."] })
 end
 
 -- A side and its opposite, swapped on a mirrored tile, and which way +x goes from the near side
@@ -943,6 +993,63 @@ local function UpdateThreat(f)
     if f.ringKind and ns.UFRing then ns.UFRing.UpdateThreat(f) end
     -- Never on an enemy tile: there the status is your threat on the boss, not a warning.
     PF.ThreatFlash(f, not hostile and PF.ThreatWarns(f, status, raidTile))
+    PF.UpdateThreatText(f)
+end
+
+-- Threat Text (boss frames: ctx.threatText, st.threatPercent, off until ticked): your threat on the boss
+-- as the target frame shows it (UnitFrames.lua UF.FillThreatText). The ring styles: above the portrait
+-- ring; Modern Style: after the health value. Placed with the texts (LayoutTexts), filled on the threat
+-- events. Edit Mode and the settings previews show a sample.
+function PF.ThreatTextOn(f)
+    local st = f and f.ctx and f.ctx.threatText and TS(f)
+    return st and st.threatPercent == true or false
+end
+function PF.LayoutThreatText(f)
+    local text = f.ThreatText
+    if not PF.ThreatTextOn(f) then
+        if text then text:Hide() end
+        return
+    end
+    if not text then
+        -- a layer a strata above the tile: the number draws over the ring's art, as on the unit frames
+        local layer = CreateFrame("Frame", nil, f)
+        layer:SetAllPoints(f)
+        layer:SetFrameStrata("MEDIUM")
+        text = ns.UnitFrames.NewText(layer)
+        text:SetWordWrap(false)
+        f.ThreatText = text
+    end
+    local ring = f.ringKind and f.RingFrame
+    local font = K.Font(PF.FontKey(f), "health")
+    local value = f.HealthText
+    text:ClearAllPoints()
+    if ring then
+        K.ApplyFont(text, font, ns.UnitFrames.THREAT_RING_SIZE)
+        text:SetJustifyH("CENTER")
+        text:SetPoint("BOTTOM", ring, "TOP", 0, 2)
+    elseif select(2, Sides(f)) == "LEFT" then
+        -- mirrored: the value on the left, the threat after it
+        K.ApplyFont(text, font, 0)
+        text:SetJustifyH("LEFT")
+        text:SetPoint("LEFT", value, "RIGHT", 0, 0)
+    else
+        -- the threat at the bar's right end, the value moving over for it (on its line: Two-Line Text)
+        K.ApplyFont(text, font, 0)
+        local _, _, _, _, y = value:GetPoint(1)
+        text:SetJustifyH("RIGHT")
+        text:SetPoint("RIGHT", f.Health, "RIGHT", -K.TEXT_INSET, y or 0)
+        value:ClearAllPoints()
+        value:SetPoint("RIGHT", text, "LEFT", 0, 0)
+    end
+    PF.UpdateThreatText(f)
+end
+function PF.UpdateThreatText(f)
+    local text = f.ThreatText
+    if not text then return end
+    if not PF.ThreatTextOn(f) then text:Hide() return end
+    text:Show()
+    ns.UnitFrames.FillThreatText(text, f.fuiUnit, f.ringKind and f.RingFrame, f.HealthText,
+        IsEditing() or not f.fuiUnit)
 end
 
 -- Whether the health bar flashes. Status 1: this member is above the tank and about to pull aggro.
@@ -1170,6 +1277,10 @@ local function MarkDirty(f, level)
     end
 end
 
+-- the cast events a tile registers (BuildTile), as a set: looked up, not pattern-matched, per event
+PF.IS_CAST = {}
+for _, event in ipairs(K and K.CAST_EVENTS or {}) do PF.IS_CAST[event] = true end
+
 local function OnMemberEvent(f, event, _, _, _, by, barID)
     -- hidden (solo or in a raid, the holder is): OnShow runs UpdateAll when it comes back
     if IsEditing() or not f:IsVisible() then return end
@@ -1196,7 +1307,7 @@ local function OnMemberEvent(f, event, _, _, _, by, barID)
         UpdateStatus(f)
     elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" then
         UpdatePortrait(f)
-    elseif event:find("^UNIT_SPELLCAST") then
+    elseif PF.IS_CAST[event] then
         UpdateCast(f, event, by, barID)
     elseif event == "UNIT_FLAGS" then
         -- every member fires it entering and leaving combat: one batched health repaint (the colour
@@ -1289,13 +1400,26 @@ local function NoAuraTooltip(f, button)
     if f and f.ctx and f.ctx.hostile then return end
     groupAuraButtons[button] = true
     ns.MarkAuraTooltip(button, "group")
-    if button.SetMouseMotionEnabled then pcall(button.SetMouseMotionEnabled, button, GroupAuraMouse()) end
+    local on = GroupAuraMouse()
+    -- (the answer the buttons start with, so the first fight's start finds nothing to change)
+    if PF.auraMouseOn == nil then PF.auraMouseOn = on end
+    if button.SetMouseMotionEnabled then pcall(button.SetMouseMotionEnabled, button, on) end
 end
 
-function PF.ApplyAuraMouse()
+-- force: every button again (a setting changed); otherwise only when the answer changed. A fight's start
+-- went over every aura button of every tile even with the answer the same, and one pull after a reload
+-- took about 750 ms there (GitHub #302).
+function PF.ApplyAuraMouse(force)
     local on = GroupAuraMouse()
+    if not force and not PF.auraMouseStale and PF.auraMouseOn == on then return end
+    PF.auraMouseOn, PF.auraMouseStale = on, nil
     for button in pairs(groupAuraButtons) do
-        if button.SetMouseMotionEnabled then pcall(button.SetMouseMotionEnabled, button, on) end
+        -- (where auras are secret the game locks these buttons and each refused call is slow: the first refusal
+        -- ends the pass, and the next fight's start or end tries again)
+        if button.SetMouseMotionEnabled and not pcall(button.SetMouseMotionEnabled, button, on) then
+            PF.auraMouseStale = true
+            return
+        end
     end
 end
 
@@ -1305,7 +1429,7 @@ do
     fight:RegisterEvent("PLAYER_REGEN_ENABLED")
     fight:SetScript("OnEvent", function(_, event)
         inFight = event == "PLAYER_REGEN_DISABLED"
-        if next(groupAuraButtons) then PF.ApplyAuraMouse() end
+        PF.ApplyAuraMouse()
     end)
 end
 
@@ -1638,7 +1762,7 @@ local function ConfigureAuras(f)
     -- look as computed, so a new aura rule or look setting can't be missed here
     local sig = Signature(st.debuffs, st.buffs, st.dispels, st.auraSize, st.buffSize, st.debuffSize, st.width, st.height, st.powerHeight, st.portrait, st.ringSize, (DispelGrid(f)), f.ringKind, AuraGrid(st),
         ns.AuraGroups.Sig(K.Font(PF.FontKey(f), "auras")), st.castbar, st.castHeight, OnPlate(f), IsEditing(), st.auraSort, st.auraReverse, st.auraMineFirst,
-        st.buffAmount, st.debuffAmount, PF.TileAmountDefault(), st.auraOuter, f:GetWidth(),
+        st.buffAmount, st.debuffAmount, PF.TileAmountDefault(), st.auraOuter, f:GetWidth(), st.buffPerRow, st.debuffPerRow,
         ns.AuraGroups.Sig(lanes), ns.AuraGroups.Sig(LaneLook(10, false, false, f)))
     if f.auraSignature == sig then return end
     f.auraSignature = sig
@@ -1703,6 +1827,8 @@ local function ConfigureAuras(f)
     PF.PlaceStackedAuras(f)
     -- the groups were just given their filters: reach applies on top (enemy tiles: never)
     if not hostile then ns.AuraPolicy.Done(f, f.fuiUnit) end
+    -- Buffs / Debuffs per Row: the slider's top follows size and width
+    if IsEditing() then ns.RefreshLiveMax() end
 end
 
 -- The dispel highlight pulses like the threat glow, but much faster: it asks for action.
@@ -1723,9 +1849,17 @@ function PF.DispelPieceShown(piece)
     if ok and canaccessvalue(shown) and not shown then return false end
     return true
 end
-function PF.DispelPulse(frame, tile)
+-- inAura: a piece inside Blizzard's aura button. Where auras are secret (dungeons, raids, battlegrounds) the
+-- game locks every such piece, and each refused SetAlpha is costly: forty raid tiles, thirty times a second,
+-- took about 14 ms a frame (GitHub #302). There they aren't pulsed at all and the highlight shows steady.
+PF.dispelInAura = setmetatable({}, { __mode = "k" })
+function PF.AurasLocked()
+    return C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret() and true or false
+end
+function PF.DispelPulse(frame, tile, inAura)
     if not frame then return end
     PF.dispelPulsing[frame] = tile or false
+    PF.dispelInAura[frame] = inAura or nil
     PF.dispelLive.wait = 0
     if PF.dispelDriver then return end
     local driver = CreateFrame("Frame")
@@ -1741,9 +1875,12 @@ function PF.DispelPulse(frame, tile)
             live.wait = live.EVERY
             for i = #live, 1, -1 do live[i] = nil end
             wipe(live.seen)
+            local locked = PF.AurasLocked()
             for piece, owner in pairs(PF.dispelPulsing) do
-                local shown = not owner
-                if owner then
+                local shown = true
+                if locked and PF.dispelInAura[piece] then
+                    shown = false
+                elseif owner then
                     shown = live.seen[owner]
                     if shown == nil then
                         shown = owner:IsVisible() and true or false
@@ -1779,7 +1916,84 @@ local function ConfigureDispelHighlight(f)
     PF.DispelHighlight(f, st.dispelHighlight or "mine", OnPlate(f), PF.TileBorder(f, st.border), st.height)
 end
 
--- setting: off | mine | all; plate: the frame sits on Forever Style's plate; border: the frame's
+-- The saved choice: where it shows (border, bar), and whose dispels count (mine, all), joined by commas.
+-- The border alone is saved as plain "mine" or "all", as before the bar came. Off keeps "all" ("off,all"),
+-- so unticking the last place and ticking the other doesn't lose it.
+-- Returns border, bar, scope.
+function PF.DispelParts(value)
+    local has = ns.Conditions.Set(value)
+    local scope = has.all and "all" or "mine"
+    if has.off then return false, false, scope end
+    return has.border or not has.bar, has.bar or false, scope
+end
+-- the saved choice after a click in the dropdown
+function PF.DispelToggled(value, choice)
+    local border, bar, scope = PF.DispelParts(value)
+    if choice == "off" then border, bar = false, false
+    elseif choice == "border" then border = not border
+    elseif choice == "bar" then bar = not bar
+    else
+        scope = choice
+        if not (border or bar) then border = true end
+    end
+    if bar then return (border and "border," or "") .. "bar," .. scope end
+    if border then return scope end
+    return scope == "all" and "off,all" or "off"
+end
+-- the Edit Mode row, the same on every frame. get(): the saved value; set(layout, value)
+function PF.DispelHighlightSetting(default, get, set)
+    return { name = L["Dispel Highlight"], kind = LEM.SettingType.Dropdown, multiple = true, default = default,
+        values = { { text = L["Off"], value = "off" }, { text = L["Border"], value = "border" }, { text = L["Health Bar"], value = "bar" },
+                   { isDivider = true },
+                   { text = L["Dispellable by Me"], value = "mine" }, { text = L["Dispellable by the Group"], value = "all" } },
+        desc = L["Colours the frame's border, its health bar or both by the type of a debuff that can be dispelled."],
+        get = function()
+            local border, bar, scope = PF.DispelParts(get() or default)
+            if not (border or bar) then return { "off" } end
+            local on = {}
+            if border then on[1] = "border" end
+            if bar then on[#on + 1] = "bar" end
+            on[#on + 1] = scope
+            return on
+        end,
+        set = function(layoutName, value, fromReset)
+            set(layoutName, fromReset and value or PF.DispelToggled(get() or default, value))
+        end }
+end
+
+-- how Blizzard shows a piece: only for a dispellable debuff, in FlareUI's colour for its type (a type
+-- without one keeps Blizzard's)
+function PF.DispelTextureOptions()
+    if not PF.dispelColorMap then
+        PF.dispelColorMap = {}
+        for kind, c in pairs(DISPEL_RGB) do PF.dispelColorMap[kind] = CreateColor(c[1], c[2], c[3], 1) end
+    end
+    return { style = Enum.CustomAuraButtonDispelTypeTextureStyle.PreserveAsset, showWhenHarmful = true, showWhenHelpful = false,
+             customDispelColorMap = PF.dispelColorMap }
+end
+
+-- The filled part of the health bar in the debuff type's colour: over the fill, under the incoming heals,
+-- rims and texts. Flat white, as the bar textures are grey and would dull the colour. It doesn't pulse: a
+-- whole raid of flashing bars is hard to read. parent: the highlight's button, or Edit Mode's sample.
+function PF.DispelBar(f, parent)
+    local holder = parent.FlareUI_DispelBar
+    if not holder then
+        holder = CreateFrame("Frame", nil, parent)
+        holder.Tex = holder:CreateTexture(nil, "ARTWORK")
+        holder.Tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+        -- (the round hole the ring styles cut in the bars)
+        if ns.UFRing and ns.UFRing.SabHole then holder.Tex:AddMaskTexture(ns.UFRing.SabHole(f)) end
+        parent.FlareUI_DispelBar = holder
+    end
+    holder:SetAllPoints(f.Health)
+    holder:SetFrameLevel(f.Health:GetFrameLevel() + 2)   -- (+1: Smooth Animated Bars, ns.SAB.LEVEL)
+    holder.Tex:ClearAllPoints()
+    holder.Tex:SetAllPoints(f.Health:GetStatusBarTexture())
+    holder:Show()
+    return holder.Tex
+end
+
+-- setting: the saved choice (PF.DispelParts); plate: the frame sits on Forever Style's plate; border: the frame's
 -- border name; height: the frame's height (the copy's edge shrinks under 22)
 function PF.DispelHighlight(f, setting, plate, border, height)
     local hlEntry = f.AuraHighlight
@@ -1794,11 +2008,12 @@ function PF.DispelHighlight(f, setting, plate, border, height)
     -- slots can't be removed and their button is styled once: one slot per look, reused when that
     -- look comes back; the filter (mine / all) changes in place
     for _, key in pairs(hlEntry.keys) do pcall(hlContainer.SetAuraSlotEnabled, hlContainer, key, false) end
-    local highlight = setting or "mine"
+    local onBorder, onBar, scope = PF.DispelParts(setting or "mine")
     local styles = Enum.CustomAuraButtonDispelTypeTextureStyle
-    local lookSig = Signature(plate, border, (height and height < 22 and height or 22), ringed)
-    if highlight ~= "off" and styles then
-        local filter = highlight == "all" and "HARMFUL|RAID_PLAYER_DISPELLABLE" or "HARMFUL|RAID"
+    local lookSig = Signature(plate, border, (height and height < 22 and height or 22), ringed, onBorder, onBar)
+    if (onBorder or onBar) and styles then
+        local options = PF.DispelTextureOptions()
+        local filter = scope == "all" and "HARMFUL|RAID_PLAYER_DISPELLABLE" or "HARMFUL|RAID"
         local reused = hlEntry.keys[lookSig]
         if reused then
             pcall(hlContainer.SetAuraSlotFilterString, hlContainer, reused, filter)
@@ -1811,10 +2026,8 @@ function PF.DispelHighlight(f, setting, plate, border, height)
             local tint = ns.UFRing and ns.UFRing.DispelTint and ns.UFRing.DispelTint(f, button)
             if not tint then return end
             tint:Hide()   -- until Blizzard shows it for a dispellable debuff
-            pcall(button.AddDispelTypeTexture, button, tint, {
-                style = styles.PreserveAsset, showWhenHarmful = true, showWhenHelpful = false,
-            })
-            PF.DispelPulse(button.FlareUI_RingDispel, f)
+            pcall(button.AddDispelTypeTexture, button, tint, options)
+            PF.DispelPulse(button.FlareUI_RingDispel, f, true)
         end
         local ok = not reused and pcall(hlContainer.AddAuraSlot, hlContainer, key, filter, {
             -- a copy of the frame's border just over it: Blizzard shows and tints its pieces for a
@@ -1822,6 +2035,16 @@ function PF.DispelHighlight(f, setting, plate, border, height)
             initializeFrame = function(button)
                 button:ClearAllPoints()
                 if button.EnableMouse then pcall(button.EnableMouse, button, false) end
+                pcall(button.ClearDispelTypeTextures, button)
+                if onBar then
+                    local fill = PF.DispelBar(f, button)
+                    fill:Hide()   -- until Blizzard shows it for a dispellable debuff
+                    pcall(button.AddDispelTypeTexture, button, fill, options)
+                end
+                if not onBorder then
+                    button:SetAllPoints(f.Health)
+                    return
+                end
                 -- Forever Style's plate: the name box's glow, in the debuff type's colour
                 local strip = plate and f.PlateFrame and f.PlateFrame.Strip
                 if strip then
@@ -1840,22 +2063,17 @@ function PF.DispelHighlight(f, setting, plate, border, height)
                     button.FlareUI_StripHolder:Show()
                     pcall(glow.SetAtlas, glow, ns.UFRing.STRIP_ATLAS, false)
                     if button.FlareUI_HighlightBorder then button.FlareUI_HighlightBorder:Hide() end
-                    pcall(button.ClearDispelTypeTextures, button)
                     glow:Hide()   -- until Blizzard shows it for a dispellable debuff
-                    pcall(button.AddDispelTypeTexture, button, glow, {
-                        style = styles.PreserveAsset, showWhenHarmful = true, showWhenHelpful = false,
-                    })
+                    pcall(button.AddDispelTypeTexture, button, glow, options)
                     -- the plate's bronze border lights up in the same colour
                     local lit = ns.UFRing.DispelPlate and ns.UFRing.DispelPlate(f, button.FlareUI_StripHolder)
                     for _, tex in ipairs(lit or {}) do
                         tex:Hide()   -- until Blizzard shows it for a dispellable debuff
-                        pcall(button.AddDispelTypeTexture, button, tex, {
-                            style = styles.PreserveAsset, showWhenHarmful = true, showWhenHelpful = false,
-                        })
+                        pcall(button.AddDispelTypeTexture, button, tex, options)
                     end
                     AddPortraitDispel(button)
                     -- the name box glow and the lit border pulse with the portrait ring
-                    PF.DispelPulse(button.FlareUI_StripHolder, f)
+                    PF.DispelPulse(button.FlareUI_StripHolder, f, true)
                     return
                 end
                 if button.FlareUI_StripHolder then button.FlareUI_StripHolder:Hide() end
@@ -1868,17 +2086,14 @@ function PF.DispelHighlight(f, setting, plate, border, height)
                     button.FlareUI_HighlightBorder = ring
                 end
                 ring:SetBackdrop(PF.EdgeBackdrop(f))
-                pcall(button.ClearDispelTypeTextures, button)
                 for _, region in ipairs({ ring:GetRegions() }) do
                     if region:IsObjectType("Texture") then
                         region:Hide()   -- until Blizzard shows it for a dispellable debuff
-                        pcall(button.AddDispelTypeTexture, button, region, {
-                            style = styles.PreserveAsset, showWhenHarmful = true, showWhenHelpful = false,
-                        })
+                        pcall(button.AddDispelTypeTexture, button, region, options)
                     end
                 end
                 AddPortraitDispel(button)
-                PF.DispelPulse(ring, f)
+                PF.DispelPulse(ring, f, true)
             end,
         })
         if ok then hlEntry.keys[lookSig] = key end
@@ -2033,6 +2248,7 @@ local function CastStyle(st, f)
         bgOpacity = st.castBgOpacity or st.bgOpacity,
         glow = ns.CastGlowOn(st.castGlow),   -- Edge Glow (Core.lua ns.CastGlowOn)
         center = st.castCenter,              -- Center Spell Name
+        kick = ns.UnitFrames.KickParts and ns.UnitFrames.KickParts(st),   -- Kick Ready (boss frames, flag carriers)
     }
 end
 
@@ -2114,6 +2330,7 @@ local function LayoutTexts(f)
         end
     end
     K.ValuesOnHover(f, st and st.valuesOnHover, list)
+    PF.LayoutThreatText(f)   -- (boss frames: after the value it follows)
 end
 
 -- BAR TEXT on tiles (ctx.barText: the flag carriers): the unit frames' Left / Middle / Right slots
@@ -2331,17 +2548,17 @@ function PF.LayoutPetHappiness(f)
     -- than the small pet frame
     local gap = 4
     local place = UFM.PetHappinessPlace and UFM.PetHappinessPlace() or "RIGHT"
-    local height = p:GetHeight() or 0
+    local height = p.Body:GetHeight() or 0
     local size = place == "CENTER" and math_max(12, math_min(20, height + 4))
         or math_max(20, p.Health:GetHeight() or 0)   -- beside it: as tall as the health bar
     face:ClearAllPoints()
     face:SetSize(size, size)
     if place == "LEFT" then
-        face:SetPoint("RIGHT", p, "LEFT", -gap, 0)
+        face:SetPoint("RIGHT", p.Body, "LEFT", -gap, 0)
     elseif place == "CENTER" then
         face:SetPoint("CENTER", p.Health, "CENTER", 0, 0)
     else
-        face:SetPoint("LEFT", p, "RIGHT", gap, 0)
+        face:SetPoint("LEFT", p.Body, "RIGHT", gap, 0)
     end
     face:RegisterEvent("UNIT_HAPPINESS")
     face:RegisterEvent("UNIT_PET")
@@ -2532,6 +2749,7 @@ local function LayoutMember(f)
                 end
             end
             PF.PlaceStackedAuras(f)
+            PF.SlideRow(f)
         end
     end
     ConfigureAuras(f)
@@ -2539,27 +2757,60 @@ local function LayoutMember(f)
     -- Smooth Animated Bars, when installed and on (UnitFrames.lua ns.SAB): the party's own tiles'
     -- health (their units never change), not the raid's or the bosses' tiles, nor a preview's
     if ns.SAB and not f.ctx and not f.fuiSample then ns.SAB.Want(f.Health, f.fuiUnit, "health", true, f, f.DamageTrail) end
+    -- the optional unit events, now the ring and the settings are known
+    PF.SyncTileEvents(f)
 end
 
--- Pets and party targets. The bottom row sits below the frame's auras and cast bar (room reserved:
--- secure frames cannot move in combat). The right side sits past the right-hand auras; both there
+-- Pets and party targets. The bottom row sits below the frame's auras; a cast bar on that side pushes it down while
+-- it shows (PF.SlideRow). The right side sits past the right-hand auras; both there
 -- stack, target on top, together no taller than the frame.
 local SIDE = { STACK_GAP = 2 }
-function SIDE.BottomY(st, owner)
-    local y = -PET_GAP - LanesExtent(st, BELOW_PLACES)
-    -- (a cast bar Above leaves the bottom row where it is)
-    if owner.Cast and owner.Cast.isEnabled() and st.castbarPosition ~= "TOP" then y = y - (st.castHeight or 16) - K.CAST_GAP - K.INSET end
-    return y
+function SIDE.BottomY(st) return -PET_GAP - LanesExtent(st, BELOW_PLACES) end
+-- how far a member's cast bar pushes the bottom row down (0: no cast bar there; Above leaves the row alone)
+function SIDE.CastRoom(st, owner, place)
+    if place ~= "BOTTOM" or st.castbarPosition == "TOP" then return 0 end
+    if not (owner.Cast and owner.Cast.isEnabled()) then return 0 end
+    return (st.castHeight or 16) + K.CAST_GAP + K.INSET
 end
-function SIDE.RightX(st)
-    return TARGET_GAP + LanesExtent(st, { "RIGHT" }, true)
+-- A secure frame can't move in a fight, when most casts happen: the button covers both places (its clicks work in
+-- either), and all that shows hangs on its Body, a plain frame that moves between them.
+function PF.SlideBody(f)
+    local y = 0
+    if f.castRoom > 0 and f.owner.Cast:IsShown() then y = -f.castRoom end
+    if f.slidTo == y then return end
+    f.slidTo = y
+    f.Body:ClearAllPoints()
+    f.Body:SetPoint("TOPLEFT", f, "TOPLEFT", 0, y)
 end
+function PF.SizeBody(f, width, height, room)
+    f:SetSize(width, height + room)
+    f.Body:SetSize(width, height)
+    f.castRoom, f.slidTo = room, nil
+    PF.SlideBody(f)
+end
+-- the member's cast bar came or went
+function PF.SlideRow(owner)
+    if owner.ctx or owner.fuiSample then return end
+    local p, t = pets[owner.index], targets[owner.index]
+    if p and p.castRoom then PF.SlideBody(p) end
+    if t and t.castRoom then PF.SlideBody(t) end
+end
+-- Right of the Frame or Left of the Frame (the left side: anzisar's ask; no auras go there)
+function SIDE.Beside(place) return place == "RIGHT" or place == "LEFT" end
+-- how far past the frame's edge on that side: past its auras there, and a ring style's portrait there
+function SIDE.X(st, side, owner)
+    local out = LanesExtent(st, { side }, true)
+    if owner and owner.ringKind and owner.ringSide == side and ns.UFRing then out = math_max(out, ns.UFRing.Overhang(owner)) end
+    return TARGET_GAP + out
+end
+-- pet and target on the same side: stacked, target on top
 function SIDE.Stacked()
-    return PetPlace() == "RIGHT" and TargetPlace() == "RIGHT"
+    local place = PetPlace()
+    return SIDE.Beside(place) and TargetPlace() == place
 end
 -- a frame's outer height: its own under the frame; beside it, never taller than the party frame
 function SIDE.Height(st, own, place)
-    if place ~= "RIGHT" then return own end
+    if not SIDE.Beside(place) then return own end
     local h = st.height or 46
     if SIDE.Stacked() then h = math_floor((h - SIDE.STACK_GAP) / 2) end
     return math_max(8, math_min(own, h))
@@ -2578,14 +2829,25 @@ function SIDE.BottomRow(st, hasPet)
     if TargetPlace() == "BOTTOM" then h = math_max(h, SIDE.TargetOuter(st)) end
     return h
 end
--- the room beside each frame, for a horizontal party (Step)
-function SIDE.RightRoom(st)
+-- the room on one side of each frame, past its auras and ring there, for a horizontal party (Step)
+function SIDE.Room(st, side)
     local w = 0
-    if PetPlace() == "RIGHT" then w = math_max(w, st.petWidth or 120) end
-    if TargetPlace() == "RIGHT" then w = math_max(w, st.targetWidth or 100) end
+    if PetPlace() == side then w = math_max(w, st.petWidth or 120) end
+    if TargetPlace() == side then w = math_max(w, (st.targetWidth or 100) + SIDE.Marker(st) / 2) end
     if w == 0 then return 0 end
-    if TargetPlace() == "RIGHT" then w = math_max(w, (st.targetWidth or 100) + SIDE.Marker(st) / 2) end
-    return SIDE.RightX(st) + w - LanesExtent(st, { "RIGHT" }, true)
+    return TARGET_GAP + w
+end
+-- a pet or target beside its owner: centred on it, or (both on that side) the target on top, the pet under it
+function SIDE.Place(f, owner, st, side, isTarget)
+    local x = SIDE.X(st, side, owner)
+    local near, far = side == "LEFT" and "RIGHT" or "LEFT", side
+    local dir = side == "LEFT" and -1 or 1
+    if SIDE.Stacked() then
+        local v = isTarget and "TOP" or "BOTTOM"
+        f:SetPoint(v .. near, owner, v .. far, dir * x, 0)
+    else
+        f:SetPoint(near, owner, far, dir * x, 0)
+    end
 end
 
 local function LayoutPet(p)
@@ -2597,7 +2859,7 @@ local function LayoutPet(p)
     local place = PetPlace()
     local outer = SIDE.Height(st, SIDE.PetOuter(st), place)
     local height = outer - 2 * PADDING
-    p:SetSize(st.petWidth or 120, outer)
+    PF.SizeBody(p, st.petWidth or 120, outer, SIDE.CastRoom(st, owner, place))
     K.ApplyBorderStyle(p.Border, K.GetBorderFile(st.petBorder or "FlareUI Thin"), outer)
     if p.index == 0 then PF.LayoutPetHappiness(members[0]) end
     local texture = K.GetBarTexture(st.texture)
@@ -2605,24 +2867,20 @@ local function LayoutPet(p)
     p.Health.bg:SetTexture(texture)
     K.SetBarBackground(p.Health, st.bgOpacity)
     p.Health:ClearAllPoints()
-    p.Health:SetPoint("TOPLEFT", p, "TOPLEFT", PADDING, -PADDING)
-    p.Health:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -PADDING, PADDING)
+    p.Health:SetPoint("TOPLEFT", p.Body, "TOPLEFT", PADDING, -PADDING)
+    p.Health:SetPoint("BOTTOMRIGHT", p.Body, "BOTTOMRIGHT", -PADDING, PADDING)
     local names = K.Font("party", "names")
     K.ApplyFont(p.Name, ScaledFont(names, math_max(8, math_min(names.size or 12, height - 4))))
     p.Name:ClearAllPoints()
     p.Name:SetPoint("LEFT", p.Health, "LEFT", K.TEXT_INSET, 0)
     p.Name:SetPoint("RIGHT", p.Health, "RIGHT", -K.TEXT_INSET, 0)
     p:ClearAllPoints()
-    if place == "RIGHT" then
+    if SIDE.Beside(place) then
         -- beside the frame: centred on it, or under the target when both are there
-        if SIDE.Stacked() then
-            p:SetPoint("BOTTOMLEFT", owner, "BOTTOMRIGHT", SIDE.RightX(st), 0)
-        else
-            p:SetPoint("LEFT", owner, "RIGHT", SIDE.RightX(st), 0)
-        end
+        SIDE.Place(p, owner, st, place, false)
     else
         -- the bottom row, right edges lined up
-        p:SetPoint("TOPRIGHT", owner, "BOTTOMRIGHT", 0, SIDE.BottomY(st, owner))
+        p:SetPoint("TOPRIGHT", owner, "BOTTOMRIGHT", 0, SIDE.BottomY(st))
     end
 end
 
@@ -2640,33 +2898,33 @@ local function LayoutTarget(t)
     if place == "BOTTOM" and PetPlace() == "BOTTOM" then
         width = math_max(30, math_min(width, (st.width or 200) - (st.petWidth or 120) - TARGET_GAP))
     end
-    t:SetSize(width, height)
+    PF.SizeBody(t, width, height, SIDE.CastRoom(st, owner, place))
     K.ApplyBorderStyle(t.Border, K.GetBorderFile(st.targetBorder or "FlareUI Thin"), height)
     local texture = K.GetBarTexture(st.texture)
     t.Health:SetStatusBarTexture(texture)
     t.Health.bg:SetTexture(texture)
     K.SetBarBackground(t.Health, st.bgOpacity)
     t.Health:ClearAllPoints()
-    t.Health:SetPoint("TOPLEFT", t, "TOPLEFT", PADDING, -PADDING)
-    t.Health:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", -PADDING, PADDING)
+    t.Health:SetPoint("TOPLEFT", t.Body, "TOPLEFT", PADDING, -PADDING)
+    t.Health:SetPoint("BOTTOMRIGHT", t.Body, "BOTTOMRIGHT", -PADDING, PADDING)
     local names = K.Font("party", "names")
     K.ApplyFont(t.Name, ScaledFont(names, math_max(8, math_min(names.size or 12, height - 2 * PADDING - 4))))
     t.Name:ClearAllPoints()
-    -- the raid marker half over the right border; the name ends before it
+    -- the raid marker half over the outer border (the right one, the left one on the left side); the name clears it
     local marker = SIDE.Marker(st)
+    local outer = place == "LEFT" and "LEFT" or "RIGHT"
+    local markerRoom = math_max(K.TEXT_INSET, marker / 2 - PADDING + 2)
     t.RaidIcon:ClearAllPoints()
     t.RaidIcon:SetSize(math_max(1, marker), math_max(1, marker))
-    t.RaidIcon:SetPoint("CENTER", t, "RIGHT", 0, 0)
+    t.RaidIcon:SetPoint("CENTER", t.Body, outer, 0, 0)
     if marker == 0 then t.RaidIcon:Hide() end
-    t.Name:SetPoint("LEFT", t.Health, "LEFT", K.TEXT_INSET, 0)
-    t.Name:SetPoint("RIGHT", t.Health, "RIGHT", -math_max(K.TEXT_INSET, marker / 2 - PADDING + 2), 0)
+    t.Name:SetPoint("LEFT", t.Health, "LEFT", outer == "LEFT" and markerRoom or K.TEXT_INSET, 0)
+    t.Name:SetPoint("RIGHT", t.Health, "RIGHT", -(outer == "RIGHT" and markerRoom or K.TEXT_INSET), 0)
     t:ClearAllPoints()
     if place == "BOTTOM" then
-        t:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, SIDE.BottomY(st, owner))
-    elseif SIDE.Stacked() then
-        t:SetPoint("TOPLEFT", owner, "TOPRIGHT", SIDE.RightX(st), 0)
+        t:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, SIDE.BottomY(st))
     else
-        t:SetPoint("LEFT", owner, "RIGHT", SIDE.RightX(st), 0)
+        SIDE.Place(t, owner, st, place, true)
     end
 end
 
@@ -2698,7 +2956,9 @@ local function Step()
             local overhang = ns.UFRing.Overhang(f)
             if f.ringSide == "LEFT" then left = math_max(left, overhang) else right = math_max(right, overhang) end
         end
-        return left + (st.width or 200) + right + SIDE.RightRoom(st) + gap, 0, left, -above
+        -- (and what sits beside it: pet, target, on either side)
+        left, right = left + SIDE.Room(st, "LEFT"), right + SIDE.Room(st, "RIGHT")
+        return left + (st.width or 200) + right + gap, 0, left, -above
     end
     local h = st.height or 46
     if st.castbar then h = h + (st.castHeight or 16) + K.CAST_GAP + K.INSET end
@@ -2761,6 +3021,66 @@ local function SlotOrder(first)
     return order
 end
 
+-- GROWTH CENTRE (Horizontal only): the members there close up and the row stays centred on the party frame.
+-- Members join and leave in fights, when secure frames can only be moved by secure code, so a centrer does it
+-- (as the boss frames' stacker): one attribute per party slot follows [@partyN,exists], and its snippet places
+-- the members there, in the order handed to it out of combat (Sort by Role's too). Each member's pet, target
+-- and auras hang off its frame and follow. Your own frame is always there when it shows.
+function PF.Centred()
+    local party = GetPartyDb()
+    return party and party.grow == "CENTER" and Horizontal() or false
+end
+PF.CENTRE_SNIPPET = [[
+    if self:GetAttribute("editing") or not self:GetAttribute("centred") then return end
+    if name ~= "relayout" and name:sub(1, 7) ~= "state-m" then return end
+    local dx, ox, oy, slots = self:GetAttribute("dx"), self:GetAttribute("ox"), self:GetAttribute("oy"), self:GetAttribute("slots")
+    if not (dx and ox and oy and slots) then return end
+    local n = 0
+    for k = 1, slots do
+        local i = self:GetAttribute("order" .. k)
+        local v = i and self:GetAttribute("state-m" .. i)
+        if i == 0 or v == 1 or v == "1" then n = n + 1 end
+    end
+    local x = ox + (slots - n) * dx / 2
+    for k = 1, slots do
+        local i = self:GetAttribute("order" .. k)
+        local v = i and self:GetAttribute("state-m" .. i)
+        if i == 0 or v == 1 or v == "1" then
+            local f = self:GetFrameRef("m" .. i)
+            if f then
+                f:ClearAllPoints()
+                f:SetPoint("TOPLEFT", self, "TOPLEFT", x, oy)
+            end
+            x = x + dx
+        end
+    end
+]]
+function PF.CreateCentrer()
+    if holder.Centrer then return holder.Centrer end
+    local c = CreateFrame("Frame", nil, holder, "SecureHandlerAttributeTemplate")
+    c:SetAllPoints(holder)
+    for i = 0, MAX_MEMBERS do SecureHandlerSetFrameRef(c, "m" .. i, members[i]) end
+    c:SetAttribute("_onattributechanged", PF.CENTRE_SNIPPET)
+    for i = 1, MAX_MEMBERS do
+        RegisterAttributeDriver(c, "state-m" .. i, ("[@party%d,exists] 1; 0"):format(i))
+    end
+    holder.Centrer = c
+    return c
+end
+-- out of combat (LayoutHolder): the places the snippet gives, so both agree; in Edit Mode every sample is there
+function PF.CentrePlaces(order, dx, ox, oy, here)
+    local n = 0
+    for _, i in ipairs(order) do if here(i) then n = n + 1 end end
+    local placed, x = {}, ox + (#order - n) * dx / 2
+    for _, i in ipairs(order) do
+        if here(i) then
+            placed[i] = { x, oy }
+            x = x + dx
+        end
+    end
+    return placed
+end
+
 local function LayoutHolder()
     if not holder then return end
     if InCombatLockdown() then pendingLayout = true return end
@@ -2779,19 +3099,41 @@ local function LayoutHolder()
         for k = #order, 1, -1 do reversed[#reversed + 1] = order[k] end
         order = reversed
     end
-    for _, i in ipairs(order) do
-        placed[i] = { x, y }
-        x = x + dx
-        y = y + dy
-        if dy ~= 0 then y = y - BottomRoom(st, SIDE.BottomRow(st, HasPet(i))) end
+    local centred = PF.Centred()
+    local c = (centred or holder.Centrer) and PF.CreateCentrer()
+    if c then
+        local editing = IsEditing()
+        c:SetAttribute("editing", editing)
+        c:SetAttribute("dx", dx)
+        c:SetAttribute("ox", ox)
+        c:SetAttribute("oy", oy)
+        c:SetAttribute("slots", #order)
+        for k = 1, MAX_MEMBERS + 1 do c:SetAttribute("order" .. k, order[k]) end
+        c:SetAttribute("centred", centred)
+    end
+    if centred then
+        placed = PF.CentrePlaces(order, dx, ox, oy, function(i)
+            if i == 0 or IsEditing() then return true end
+            local v = c:GetAttribute("state-m" .. i)
+            return v == 1 or v == "1"
+        end)
+    else
+        for _, i in ipairs(order) do
+            placed[i] = { x, y }
+            x = x + dx
+            y = y + dy
+            if dy ~= 0 then y = y - BottomRoom(st, SIDE.BottomRow(st, HasPet(i))) end
+        end
     end
     for i = 0, MAX_MEMBERS do
         local f = members[i]
         -- your own frame, when it is not shown, waits just outside the first place
-        local p = placed[i] or { ox - dx, oy - dy }
+        -- (centred: a member not there waits at the row's end, hidden by its unit watch)
+        local p = placed[i] or (centred and { ox + (count - 1) * dx, oy }) or { ox - dx, oy - dy }
         f:ClearAllPoints()
         f:SetPoint("TOPLEFT", holder, "TOPLEFT", p[1], p[2])
     end
+    if centred then c:SetAttribute("relayout", (c:GetAttribute("relayout") or 0) + 1) end
     if dx ~= 0 then
         holder:SetSize(count * dx - PF.Gap(st, IsRaidStyle() and "raid" or "classic"), st.height or 46)
     else
@@ -2952,6 +3294,7 @@ HidePreviewExtras = function(f)
     if f.previewBits then for _, b in ipairs(f.previewBits) do b:Hide() end end
     if f.previewAuras then for _, b in ipairs(f.previewAuras) do b:Hide() end end
     if f.HighlightSample then f.HighlightSample:Hide() end
+    if f.FlareUI_DispelBar then f.FlareUI_DispelBar:Hide() end
 end
 
 local function ApplyPreviewExtras(f, data)
@@ -3026,7 +3369,12 @@ local function ApplyPreviewExtras(f, data)
         end
     end
     -- the dispel highlight, on one sample member
-    if data.highlight and (st.dispelHighlight or "mine") ~= "off" then
+    local onBorder, onBar = PF.DispelParts(st.dispelHighlight or "mine")
+    if data.highlight and onBar then
+        local c = DISPEL_RGB[data.highlight] or DISPEL_RGB.Magic
+        PF.DispelBar(f, f):SetVertexColor(c[1], c[2], c[3], 1)
+    end
+    if data.highlight and onBorder then
         -- the frame's border again, in the debuff type's colour (as the real one)
         local hl = f.HighlightSample
         if not hl then
@@ -3215,6 +3563,7 @@ ApplyPreview = function(f)
     -- no Threat Glow on a sample (nor its health bar flash)
     K.SetBorderGlow(f.Border)
     PF.ThreatFlash(f, false)
+    PF.UpdateThreatText(f)   -- (Threat Text: its sample number)
     UpdatePortrait(f)
     UpdateCast(f)
     -- the icons and auras of Edit Mode's sample; a settings preview shows the frame alone
@@ -3282,14 +3631,63 @@ local function SecureUnitButton(name, unit)
     return f
 end
 
+-- the unit events every tile with a unit listens to
 local MEMBER_UNIT_EVENTS = {
     "UNIT_HEALTH", "UNIT_MAXHEALTH",
-    "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
     "UNIT_NAME_UPDATE", "UNIT_LEVEL", "UNIT_FACTION", "UNIT_CONNECTION", "UNIT_FLAGS",
-    "UNIT_HEAL_PREDICTION", "UNIT_ABSORB_AMOUNT_CHANGED", "UNIT_THREAT_SITUATION_UPDATE",
+    "UNIT_HEAL_PREDICTION", "UNIT_ABSORB_AMOUNT_CHANGED",
     "UNIT_PHASE", "UNIT_OTHER_PARTY_CHANGED",
-    "UNIT_PORTRAIT_UPDATE", "UNIT_MODEL_CHANGED",
 }
+-- ... and these only while the tile's settings show what they update (PF.SyncTileEvents): no power
+-- events with no power bar, no threat events with Threat Glow off, no portrait events with no portrait
+PF.EVENT_GROUPS = {
+    power = { "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER" },
+    threat = { "UNIT_THREAT_SITUATION_UPDATE" },
+    portrait = { "UNIT_PORTRAIT_UPDATE", "UNIT_MODEL_CHANGED" },
+}
+PF.EVENT_GROUP_ORDER = { "power", "threat", "portrait" }
+
+-- Which of those a tile needs now, by the same tests its updaters use: the power bar shows only with a
+-- Power Height (or on Forever's plate, which sizes its own); Threat Glow off draws no glow and no flash
+-- (a ring keeps its own threat tint, an enemy tile its owner's threat events); the portrait shows off
+-- Raid Style with one picked, or in a ring
+function PF.WantedEvents(f)
+    local st = TS(f)
+    if not st then return true, true, true end
+    local ring = f.ringKind ~= nil
+    local power = OnPlate(f) or (st.powerHeight or 0) > 0
+    -- (an enemy tile's owner registers the threat event for the player too: left as it is)
+    local threat = ring or (f.ctx and f.ctx.hostile) or st.threatGlow ~= false
+    threat = threat and true or false
+    local portrait = ring or (not RaidTile(f) and st.portrait and st.portrait ~= "none") and true or false
+    return power and true or false, threat, portrait
+end
+
+-- registers or lets go of one group; f.fuiEvents[group] holds the unit it is registered for (false: none)
+function PF.SetEventGroup(f, group, want, unit)
+    local on = f.fuiEvents
+    if want and unit then
+        if on[group] ~= unit then
+            for _, event in ipairs(PF.EVENT_GROUPS[group]) do pcall(f.RegisterUnitEvent, f, event, unit) end
+            on[group] = unit
+        end
+    elseif on[group] then
+        for _, event in ipairs(PF.EVENT_GROUPS[group]) do pcall(f.UnregisterEvent, f, event) end
+        on[group] = false
+    end
+end
+
+-- A tile's optional events, from its settings now: at layout, on a new unit, and at the start of each
+-- Refresh (a setting changed in a fight, when the layout waits). Not protected: fine in combat.
+function PF.SyncTileEvents(f)
+    if not (f and f.fuiEvents) or f.fuiSample then return end
+    local unit = f.fuiUnit
+    local power, threat, portrait
+    if unit then power, threat, portrait = PF.WantedEvents(f) end
+    PF.SetEventGroup(f, "power", power, unit)
+    PF.SetEventGroup(f, "threat", threat, unit)
+    PF.SetEventGroup(f, "portrait", portrait, unit)
+end
 
 -- UNIT_IN_RANGE_UPDATE only while the tile shows, and never on enemy tiles (they don't fade): the
 -- client does extra work for every frame registered for it, as Blizzard's raid frames note
@@ -3416,8 +3814,11 @@ local function BuildTile(f, unit)
     if not f.noAuras then PrecreateAuraContainers(f) end
 
     f:SetScript("OnEvent", OnMemberEvent)
+    f.fuiEvents = {}
     if unit then
         for _, event in ipairs(MEMBER_UNIT_EVENTS) do pcall(f.RegisterUnitEvent, f, event, unit) end
+        -- every optional group too until the first layout trims them to the settings (LayoutMember)
+        for _, group in ipairs(PF.EVENT_GROUP_ORDER) do PF.SetEventGroup(f, group, true, unit) end
         if f.Cast then for _, event in ipairs(K.CAST_EVENTS) do pcall(f.RegisterUnitEvent, f, event, unit) end end
     end
     f:HookScript("OnShow", RangeEventOn)
@@ -3432,10 +3833,15 @@ local function SetTileUnit(f, unit)
     f.fuiUnit = unit
     f.lastReady = nil         -- (the last unit's ready check answer)
     f.unitSetAt = GetTime()   -- drawn in full now (or on its OnShow): the roster pass can skip it
-    for _, event in ipairs(MEMBER_UNIT_EVENTS) do pcall(f.UnregisterEvent, f, event) end
+    -- registering an event again replaces its unit (Blizzard's own compact frames switch units the
+    -- same way): only a tile left with no unit lets go of them, half the calls on a raid reshuffle
     if unit then
         for _, event in ipairs(MEMBER_UNIT_EVENTS) do pcall(f.RegisterUnitEvent, f, event, unit) end
+    else
+        for _, event in ipairs(MEMBER_UNIT_EVENTS) do pcall(f.UnregisterEvent, f, event) end
     end
+    -- the power, threat and portrait events only as its settings use them (none with no unit)
+    PF.SyncTileEvents(f)
     SetRangeEvent(f, f:IsVisible())
     local token = unit or "none"   -- no unit: the containers' own null token
     -- only the containers in use: a hidden one listens to nothing, and takes the unit as it is
@@ -3468,7 +3874,8 @@ local function CreatePet(index)
     local level = p:GetFrameLevel()
     p.Health = K.CreateBar(p, level + 1)
     p.Border = CreateFrame("Frame", nil, p, "BackdropTemplate")
-    p.Border:SetAllPoints()
+    p.Body = CreateFrame("Frame", nil, p)   -- (PF.SlideBody)
+    p.Border:SetAllPoints(p.Body)
     p.Border:SetFrameLevel(level + 4)
     local overlay = CreateFrame("Frame", nil, p)
     overlay:SetAllPoints()
@@ -3494,6 +3901,8 @@ local function CreatePet(index)
     p:HookScript("OnShow", function(self) UpdatePet(self) end)
     LEM:AddSelectionArea(p)
     pets[index] = p
+    -- LB + D-pad group targeting reaches the pets too, while Party Pets shows them
+    if ns.PadGroupTargeting then ns.PadGroupTargeting.Add(p) end
     return p
 end
 
@@ -3505,7 +3914,8 @@ local function CreatePartyTarget(index)
     local level = t:GetFrameLevel()
     t.Health = K.CreateBar(t, level + 1)
     t.Border = CreateFrame("Frame", nil, t, "BackdropTemplate")
-    t.Border:SetAllPoints()
+    t.Body = CreateFrame("Frame", nil, t)   -- (PF.SlideBody)
+    t.Border:SetAllPoints(t.Body)
     t.Border:SetFrameLevel(level + 4)
     local overlay = CreateFrame("Frame", nil, t)
     overlay:SetAllPoints()
@@ -3611,6 +4021,7 @@ local function BuildSettings()
         { text = L["Off"], value = "OFF", isRadio = true },
         { text = L["Below the Frame"], value = "BOTTOM", isRadio = true },
         { text = L["Right of the Frame"], value = "RIGHT", isRadio = true },
+        { text = L["Left of the Frame"], value = "LEFT", isRadio = true },
     }
     local function SetPlace(key, switch)
         return function(_, value)
@@ -3649,13 +4060,20 @@ local function BuildSettings()
         -- in a row, Down / Up read as Right / Left
         { name = L["Growth"], kind = LEM.SettingType.Dropdown, default = "DOWN",
           values = function()
+              -- (Centre in a row only: PF.Centred)
               if Horizontal() then
-                  return { { text = L["Right"], value = "DOWN", isRadio = true }, { text = L["Left"], value = "UP", isRadio = true } }
+                  return { { text = L["Right"], value = "DOWN", isRadio = true }, { text = L["Centre"], value = "CENTER", isRadio = true },
+                      { text = L["Left"], value = "UP", isRadio = true } }
               end
               return { { text = L["Down"], value = "DOWN", isRadio = true }, { text = L["Up"], value = "UP", isRadio = true } }
           end,
           desc = L["Which way the frames go from the first member."],
-          get = getP("grow", "DOWN"), set = setP("grow") },
+          -- (a Centre saved in a row reads as Down in a column, as it lays out)
+          get = function(...)
+              local v = getP("grow", "DOWN")(...)
+              if v == "CENTER" and not Horizontal() then return "DOWN" end
+              return v
+          end, set = setP("grow") },
         -- ("Frame Gap", as on the raid and boss frames; found by "Spacing" too)
         { name = L["Frame Gap"], search = L["Spacing"], kind = LEM.SettingType.Slider, default = D.spacing, minValue = 0, maxValue = 80, valueStep = 1,
           -- (Raid Style: between the bars, migrated first: PF.Gap)
@@ -3797,7 +4215,7 @@ local function BuildSettings()
             for i, p in ipairs(PARTY_PLACES) do
                 -- Dispel Icons: the grid on the portrait (Raid Style: the health bar's middle), right after Off
                 if i == 2 and field == "dispels" then
-                    rootDescription:CreateRadio(IsRaidStyle() and L["Middle of the Health Bar"] or L["On the Portrait"],
+                    rootDescription:CreateRadio(IsRaidStyle() and L["Centre of the Health Bar"] or L["On the Portrait"],
                         function(value) local now = S(); return now and now.dispels == value end,
                         function(value) data.set(nil, value) end, "PORTRAIT")
                 end
@@ -3903,17 +4321,15 @@ local function BuildSettings()
           desc = L["Debuffs as Blizzard's raid frames pick them: boss and role debuffs, priority debuffs, and the ones you can dispel."] },
         K.HideBuffsSetting("OFF", function() return getS("hideBuffs")() or "OFF" end, setS("hideBuffs")),
         K.HideDebuffsSetting("OFF", function() return getS("hideDebuffs")() or "OFF" end, setS("hideDebuffs")),
-        { name = L["Dispel Highlight"], kind = LEM.SettingType.Dropdown, default = D.dispelHighlight,
-          values = { { text = L["Off"], value = "off", isRadio = true }, { text = L["Dispellable by Me"], value = "mine", isRadio = true },
-                     { text = L["Dispellable by the Group"], value = "all", isRadio = true } },
-          desc = L["A dispellable debuff makes the frame's border pulse in its type's colour. In the ring styles the portrait's ring pulses too."],
-          get = getS("dispelHighlight"), set = setS("dispelHighlight") },
+        PF.DispelHighlightSetting(D.dispelHighlight, getS("dispelHighlight"), setS("dispelHighlight")),
         { name = L["Buff Size"], kind = LEM.SettingType.Slider, default = D.auraSize, minValue = 8, maxValue = 48, valueStep = 1,
           get = function() return ns.AuraSize(S(), false, D.auraSize) end, set = setS("buffSize") },
         { name = L["Debuff Size"], kind = LEM.SettingType.Slider, default = D.auraSize, minValue = 8, maxValue = 48, valueStep = 1,
           get = function() return ns.AuraSize(S(), true, D.auraSize) end, set = setS("debuffSize") },
         PF.AmountSetting(getS, setS, false),
+        PF.PerRowSetting(function() return (S()) end, function() return _G.FlareUI_Party1 end, setS, false),
         PF.AmountSetting(getS, setS, true),
+        PF.PerRowSetting(function() return (S()) end, function() return _G.FlareUI_Party1 end, setS, true),
         { name = L["Only My Buffs"], kind = LEM.SettingType.Checkbox, default = true,
           get = function() return getS("onlyMyBuffs")() ~= false end, set = setS("onlyMyBuffs"),
           desc = L["Only the buffs you cast (your heals over time, your blessings). Off: everyone's buffs."] },
@@ -3985,7 +4401,7 @@ RebuildSettings = function()
     -- (a Reset Settings in Edit Mode rebuilds once, after its last setting: LEM:Defer)
     if LEM:Defer(RebuildSettings) then return end
     if not holder then return end
-    LEM:AddFrameSettings(holder, BuildSettings())
+    LEM:AddFrameSettings(holder, function() return BuildSettings() end)
     C_Timer.After(0, function() if holder then LEM:RefreshFrameSettings(holder) end end)
 end
 
@@ -4014,6 +4430,8 @@ Refresh = function()
     -- (a Reset Settings in Edit Mode runs this once, after its last setting: LEM:Defer)
     if LEM:Defer(Refresh) then return end
     if not holder then return end
+    -- the tiles' optional events follow a setting at once, also when a fight holds the layout back
+    for i = 0, MAX_MEMBERS do PF.SyncTileEvents(members[i]) end
     if InCombatLockdown() then pendingLayout = true return end
     pendingLayout = false
     for i = 0, MAX_MEMBERS do
@@ -4238,7 +4656,7 @@ function PF:Init()
     for i = 0, MAX_MEMBERS do CreatePartyTarget(i) end
 
     LEM:AddFrame(holder, OnFrameMoved, DEFAULT_POSITION, "FlareUI Party Frames")
-    LEM:AddFrameSettings(holder, BuildSettings())
+    LEM:AddFrameSettings(holder, function() return BuildSettings() end)
     HideBlizzardParty()
 
     for _, event in ipairs(GLOBAL_EVENTS) do self:RegisterEvent(event, "OnGlobalEvent") end

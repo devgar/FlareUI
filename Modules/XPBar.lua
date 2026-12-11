@@ -55,7 +55,7 @@ end
 -- "Bar Texture" choices: FlareUI's bars, a divider, then other addons' (the settings page reads them)
 local function TextureValues()
     local values = {}
-    for _, name in ipairs({ "FlareUI Flat", "FlareUI Dark", "FlareUI Light", "FlareUI Striped" }) do
+    for _, name in ipairs({ "FlareUI Flat", "FlareUI Dark", "FlareUI Light", "FlareUI Striped", "FlareUI Shield" }) do
         if LSM:IsValid("statusbar", name) then values[#values + 1] = { text = name, value = name, isRadio = true } end
     end
     local others = ns.AddonMedia("statusbar")
@@ -254,6 +254,8 @@ function Read.rep(data)
     local low, high, value = data.currentReactionThreshold or 0, data.nextReactionThreshold or 1, data.currentStanding or 0
     local reaction, color = data.reaction or 4, nil
     local capped = false
+    local friend = C_GossipInfo.GetFriendshipReputation(factionID)
+    local isFriend = friend and friend.friendshipFactionID and friend.friendshipFactionID > 0
     if C_Reputation.IsFactionParagonForCurrentPlayer and C_Reputation.IsFactionParagonForCurrentPlayer(factionID) then
         local current, threshold, _, rewardPending = C_Reputation.GetFactionParagonInfo(factionID)
         low, high, value = 0, threshold or 1, (current or 0) % (threshold or 1)
@@ -263,8 +265,7 @@ function Read.rep(data)
         low, high, value = 0, major and major.renownLevelThreshold or 1, major and major.renownReputationEarned or 0
         color = XPB.Color("renown")
     else
-        local friend = C_GossipInfo.GetFriendshipReputation(factionID)
-        if friend and friend.friendshipFactionID and friend.friendshipFactionID > 0 then
+        if isFriend then
             reaction = 5
             if friend.nextThreshold then
                 low, high, value = friend.reactionThreshold, friend.nextThreshold, friend.standing
@@ -281,8 +282,7 @@ function Read.rep(data)
     if not color then color = XPB.Color(STANDING_BY_REACTION[reaction] or "repNeutral") end
     -- the standing's name, as Blizzard's reputation panel shows it
     local standing
-    local friend = C_GossipInfo.GetFriendshipReputation(factionID)
-    if friend and friend.friendshipFactionID and friend.friendshipFactionID > 0 then
+    if isFriend then
         standing = friend.reaction
     else
         standing = GetText and GetText("FACTION_STANDING_LABEL" .. reaction, UnitSex("player")) or nil
@@ -729,8 +729,10 @@ function XPB.SnapTarget(frame)
             bestX, bestY, bestDistance = x, y, distance
         end
     end
-    for _, name in ipairs(S.frames) do
-        local other = _G[name]
+    for n, name in ipairs(S.frames) do
+        -- FlareUI's own bars 1-3 while they're in use (ActionBarsOwn.lua)
+        local own = ns.OwnBars and ns.OwnBars.Holder and ns.OwnBars.Holder("bar" .. n)
+        local other = own or _G[name]
         if other and other:IsShown() and other.GetTop then
             local k = other:GetEffectiveScale() / scale
             local otop, obottom, oleft, oright = other:GetTop(), other:GetBottom(), other:GetLeft(), other:GetRight()

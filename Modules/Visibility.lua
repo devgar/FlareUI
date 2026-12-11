@@ -156,7 +156,17 @@ local HIDE_FRAMES = {
     possess = "PossessActionBar", totem = "MultiCastActionBarFrame", raid = "CompactRaidFrameManager",
 }
 
+-- FlareUI's own bars 1-8 and gryphons, while they're in use (ActionBarsOwn.lua)
+local function OwnFrame(key)
+    local own = ns.OwnBars
+    if not (own and own.Active and own.Active()) then return nil end
+    return own.Holder(key) or own.Cap(key)
+end
+Visibility.OwnFrame = OwnFrame
+
 local function GetFrame(key)
+    local ownFrame = OwnFrame(key)
+    if ownFrame then return ownFrame end
     if key == "xp" then
         return ns.XPBar and ns.XPBar.GetFrame and ns.XPBar:GetFrame() or nil
     elseif key == "buffs" or key == "debuffs" then
@@ -193,6 +203,13 @@ end
 -- On Forever each end cap is its own Edit Mode system and ignores its parent's alpha: bar 1's fade
 -- is applied to them too
 local function ForEachEndCap(func, ...)
+    -- FlareUI's own gryphons, while they're in use
+    local left, right = OwnFrame("capLeft"), OwnFrame("capRight")
+    if left or right then
+        if left then func(left, ...) end
+        if right then func(right, ...) end
+        return
+    end
     local caps = _G.MainActionBar and _G.MainActionBar.EndCaps
     if not caps then return end
     if caps.LeftEndCap then func(caps.LeftEndCap, ...) end
@@ -247,7 +264,7 @@ if ToggleMinimap then
     end)
 end
 
--- Sharp Outline's letters (the SLUG flag) can stay faintly on screen with their bar faded right out (a report): the
+-- Sharp Outline's letters (the SLUG flag) can stay faintly on screen with their bar faded right out: the
 -- keybind, count, name and timer of each button go with it, and come back with the bar
 local textsGone = setmetatable({}, { __mode = "k" })
 local goneText = setmetatable({}, { __mode = "k" })
@@ -369,7 +386,10 @@ function Visibility.SetBarMouse(key, frame, on)
     end
     frame = on and off[key] or frame
     off[key] = not on and frame or nil
-    for _, button in ipairs(Visibility.ClickButtons(key, frame) or {}) do pcall(button.EnableMouse, button, on) end
+    for _, button in ipairs(Visibility.ClickButtons(key, frame) or {}) do
+        -- (FlareUI's own action buttons: their empty slots keep taking no clicks once back, ActionBarsOwn.lua)
+        if button.flareSetFaded then button:flareSetFaded(not on) else pcall(button.EnableMouse, button, on) end
+    end
 end
 -- every bar not kept in the table gets its mouse back
 function Visibility.RestoreBarMouse(kept)
@@ -594,7 +614,7 @@ function Visibility.MigrateCapsBar1(db)
     end
 end
 
--- NO TOOLTIPS FROM HIDDEN FRAMES (from a Discord report): a frame on Never is only
+-- NO TOOLTIPS FROM HIDDEN FRAMES: a frame on Never is only
 -- see-through, so its buttons, auras and icons would still show tooltips under the pointer. Any tooltip
 -- owned by such a frame, or by anything inside it, closes as it opens. Edit Mode still shows them.
 Visibility.neverFrames = {}
@@ -660,7 +680,7 @@ function Visibility:GetMinAlpha(key)
     local owner = ElementGroup(key) or ElementConfig(key)
     return owner and owner.minAlpha or 0
 end
--- Opacity (Nico-Mayer, #195): how see-through it is when shown, in percent (100 until set); never under
+-- Opacity: how see-through it is when shown, in percent (100 until set); never under
 -- its Faded Opacity
 function Visibility:GetMaxAlpha(key)
     local owner = ElementGroup(key) or ElementConfig(key)
@@ -942,7 +962,7 @@ Visibility.POWER_SPEC = { exclusive = SHOW_SPEC.exclusive, tokens = POWER_TOKENS
 local INUSE_SPEC = { exclusive = { "always", "inuse", "never" }, tokens = Conditions.MOUSE_TOKENS, legacy = SHOW_SPEC.legacy, empty = "always" }
 -- the chat's New Messages (right under Mouseover); the meter's Never and In an Instance; the threat
 -- window's Same as Meter and In an Instance. Kept in table fields: the main chunk is near its limit.
-Visibility.CHAT_SPEC = { exclusive = { "always", "never" }, tokens = { "mouseover", "messages", "chatonly", "combat", "hastarget", "attackable", "ingroup", "instance", "pvp", "unmounted", "city", "notcity" },
+Visibility.CHAT_SPEC = { exclusive = { "always", "never" }, tokens = { "mouseover", "messages", "chatonly", "combat", "nocombat", "hastarget", "attackable", "ingroup", "instance", "pvp", "unmounted", "city", "notcity" },
                          legacy = SHOW_SPEC.legacy, empty = "always" }
 -- (the meter, the gryphons and the totems' Never take every frame's choices: SHOW_SPEC)
 Visibility.METER_SPEC = SHOW_SPEC
@@ -967,7 +987,10 @@ local function EvaluateShowRule(show)
     local set = Conditions.Set(show, SHOW_SPEC)
     -- InCombatLockdown is still false during PLAYER_REGEN_DISABLED: the event's own flag counts too
     -- (and UnitAffectingCombat, for the resource bars while this module isn't running)
-    if set.combat and (InCombatLockdown() or Visibility.inFight or UnitAffectingCombat("player")) then return true end
+    local fighting = InCombatLockdown() or Visibility.inFight or UnitAffectingCombat("player")
+    if set.combat and fighting then return true end
+    -- Out of Combat: the reverse, for a bar that should go away in fights
+    if set.nocombat and not fighting then return true end
     if set.hastarget and UnitExists("target") then return true end
     if set.attackable and TargetIsHostile() then return true end
     if set.ingroup and IsInGroup() then return true end
@@ -1191,14 +1214,15 @@ end
 -- 7. EDIT MODE SETTINGS
 --------------------------------------------------
 -- Always clears the rest; the conditions after the line (Mouseover first) are toggles
-local SHOW_VALUES = { "always", "mouseover", "combat", "hastarget", "attackable", "ingroup", "instance", "pvp", "unmounted", "city", "notcity" }
+local SHOW_VALUES = { "always", "mouseover", "combat", "nocombat", "hastarget", "attackable", "ingroup", "instance", "pvp", "unmounted", "city", "notcity" }
 local GROUP_VALUES = { 0, 1, 2, 3, 4, 5 }
 
-local function Values(copyKey, list, fallback)
+-- skip: choices the copy doc lists ahead of the list (Visibility's Never, which the dialog adds itself)
+local function Values(copyKey, list, fallback, skip)
     local names = ns.Settings and ns.Settings:Text(copyKey, "choices") or {}
     local values = {}
     for i, value in ipairs(list) do
-        values[#values + 1] = { text = names[i] or fallback(value), value = value, isRadio = true }
+        values[#values + 1] = { text = names[i + (skip or 0)] or fallback(value), value = value, isRadio = true }
         if value == "always" then values[#values + 1] = { isDivider = true } end
     end
     return values
@@ -1225,8 +1249,9 @@ function Visibility.Toggled(key, value)
     return new
 end
 
-local function Label(copyKey, fallback)
-    return ns.Settings and ns.Settings:Text(copyKey, "label") or fallback
+-- a copy doc text (its label unless a field is named), so the dialog and the panel search share one text
+local function Label(copyKey, fallback, field)
+    return ns.Settings and ns.Settings:Text(copyKey, field or "label", field ~= nil) or fallback
 end
 
 local SPEED_VALUES = { { text = L["Instant"], value = "instant", isRadio = true },
@@ -1244,18 +1269,29 @@ local function BuildElementSettings(key)
         local show = Visibility:GetShow(key)
         return show == "always" or show == "inuse" or show == "bar1" or show == "meter" or (show == "never" and not external)
     end
+    -- Opacity works on Always too; hidden only where nothing shows at its own strength: Never, Only When
+    -- in Use, Same as Meter, frames without it (noOpacity), and Blizzard's viewers on Always (keepAlpha:
+    -- their dialog has an Opacity of its own)
+    local function OpacityHidden(...)
+        local el = ELEMENT_BY_KEY[key]
+        if el and el.noOpacity then return true end
+        if Visibility:GetShow(key) == "always" then return el and el.keepAlpha and true or false end
+        return AlwaysShown(...)
+    end
     local rows = {
         {
             name = Label("ab.bar.group", L["Fade Group"]), kind = LEM.SettingType.Dropdown, default = 0,
             values = Values("ab.bar.group", GROUP_VALUES, function(v) return v == 0 and L["None"] or tostring(v) end),
             get = function() return Visibility:GetGroup(key) end,
             set = function(_, value) Visibility:SetGroup(key, value) end,
+            desc = Label("ab.bar.group", nil, "desc"),
         },
         {
             name = Label("ab.bar.show", L["Visibility"]), kind = LEM.SettingType.Dropdown, multiple = true,
             default = ELEMENT_BY_KEY[key] and ELEMENT_BY_KEY[key].defaultShow or "always",
             values = (function()
-                local values = Values("ab.bar.show", SHOW_VALUES, function(v) return v end)
+                -- (the copy doc lists Never first, as the dialog shows it)
+                local values = Values("ab.bar.show", SHOW_VALUES, function(v) return v end, 1)
                 local e = ELEMENT_BY_KEY[key]
                 -- a line above the pair that can't be ticked together (the player frame)
                 if e and e.health and e.mana then values[#values + 1] = { isDivider = true } end
@@ -1268,7 +1304,10 @@ local function BuildElementSettings(key)
                 end
                 if e and e.threat then table_insert(values, 1, { text = L["Same as Meter"], value = "meter", isRadio = true }) end
                 -- Never on every Visibility (hide whatever you like), first (Off first); Edit Mode still shows it
-                if e then table_insert(values, 1, { text = L["Never"], value = "never", isRadio = true }) end
+                if e then
+                    local names = ns.Settings and ns.Settings:Text("ab.bar.show", "choices") or {}
+                    table_insert(values, 1, { text = names[1] or L["Never"], value = "never", isRadio = true })
+                end
                 -- the chat's New Messages, right under Mouseover
                 if e and e.messages then
                     for i, v in ipairs(values) do
@@ -1304,7 +1343,7 @@ local function BuildElementSettings(key)
                 or (external and L["Never: it shows only in Edit Mode, or at its Faded Opacity."])
                 or (ELEMENT_BY_KEY[key] and ELEMENT_BY_KEY[key].threat
                 and L["Same as Meter: it shows and fades with the Damage Meter."])
-                or nil,
+                or Label("ab.bar.show", nil, "desc"),
         },
         -- Show Speed and Hide Speed
         {
@@ -1334,12 +1373,8 @@ local function BuildElementSettings(key)
             formatter = function(value) return value end,
             get = function() return Visibility:GetMaxAlpha(key) end,
             set = function(_, value) Visibility:SetElementFade(key, "maxAlpha", value ~= 100 and value or nil) end,
-            hidden = function(...)
-                local el = ELEMENT_BY_KEY[key]
-                -- (the meter fades itself and reads it too, DamageMeter.UpAlpha)
-                if el and el.noOpacity then return true end
-                return AlwaysShown(...)
-            end,
+            -- (the meter fades itself and reads it too, DamageMeter.UpAlpha)
+            hidden = OpacityHidden,
             desc = L["How see-through it is when it shows. Never lower than its Faded Opacity."],
         },
     }
@@ -1572,10 +1607,23 @@ end
 -- added once each, as its module and frame exist (Blizzard's systems at once, FlareUI's frames on
 -- entering Edit Mode)
 local frameAdded = {}
+-- Where a bar's or gryphon's rows go with FlareUI's own bars (ActionBarsOwn.lua): its own frame; false while they
+-- are still to be built (the rows wait: Build calls this again); nil for Blizzard's own dialog
+local OWN_KEYS = { bar1 = true, bar2 = true, bar3 = true, bar4 = true, bar5 = true, bar6 = true, bar7 = true, bar8 = true,
+                   capLeft = true, capRight = true, stance = true, pet = true, possess = true, totem = true }
+local function OwnTarget(key)
+    local own = ns.OwnBars
+    if not (OWN_KEYS[key] and own) then return nil end
+    if own.Active and own.Active() then return OwnFrame(key) or false end
+    if own.tried then return nil end
+    return own.Wanted and own.Wanted() and false or nil
+end
+
 local function AddEditModeSettings()
     for _, e in ipairs(Enum.EditModeSystem and ELEMENTS or {}) do
         local system = e.system and not frameAdded[e.key] and ElementOn(e) and Enum.EditModeSystem[e.system]
-        if system then
+        local ownTarget = system and OwnTarget(e.key)
+        if system and ownTarget ~= false then
             local indices = Enum[e.indices or "EditModeActionBarSystemIndices"]
             local index = e.index and indices and indices[e.index]
             if not e.index or index then
@@ -1634,7 +1682,11 @@ local function AddEditModeSettings()
                 if e.key == "bags" and ns.ActionBars and ns.ActionBars.BagBarSizeSetting then
                     table_insert(rows, 1, ns.ActionBars.BagBarSizeSetting())
                 end
-                LEM:AddSystemSettings(system, rows, index)
+                -- FlareUI's own bar or gryphon: after its own rows (Blizzard's names), which stay unbuilt
+                -- until its dialog first opens
+                if not (ownTarget and LEM.ExtendFrameSettings and LEM:ExtendFrameSettings(ownTarget, rows)) then
+                    LEM:AddSystemSettings(system, rows, index)
+                end
             end
         end
     end
@@ -1642,13 +1694,12 @@ local function AddEditModeSettings()
     -- their rows go after their own
     for _, key in ipairs({ "xp", "buffs", "debuffs", "quest", "uf_totems", "threat" }) do
         local frame = not frameAdded[key] and ElementOn(ELEMENT_BY_KEY[key]) and GetFrame(key)
-        local settings = frame and LEM.GetFrameSettings and LEM:GetFrameSettings(frame)
-        if settings then
+        -- a Fading section after the frame's own, one of the dialog's sections (one open at a time),
+        -- built with them when the frame's dialog first opens
+        if frame and LEM.ExtendFrameSettings and LEM:ExtendFrameSettings(frame, function()
+            return ns.EditSection("Fading", BuildElementSettings(key))
+        end) then
             frameAdded[key] = true
-            -- a Fading section after the frame's own, one of the dialog's sections (one open at a time)
-            for _, setting in ipairs(ns.EditSection("Fading", BuildElementSettings(key))) do
-                settings[#settings + 1] = setting
-            end
         end
     end
 end
@@ -1679,6 +1730,12 @@ local HIDE_KEYS = {
 function Visibility.HidesOn(settingKey)
     if settingKey == "hideRaidManager" then return true end
     return ActionBarsOn() and Visibility:ShouldLoad()
+end
+
+-- a Hide Bars switch that is on and in force (FlareUI's own small bars read it: ActionBarsSmall.lua)
+function Visibility.BarHidden(settingKey)
+    local db = GetDb()
+    return (db and settingKey and db[settingKey] and Visibility.HidesOn(settingKey)) and true or false
 end
 
 --------------------------------------------------
@@ -1878,7 +1935,10 @@ function Visibility:Refresh()
     for _, pair in ipairs(not inCombat and HIDE_KEYS or {}) do
         local key, settingKey = pair[1], pair[2]
         local hidden = db[settingKey] and Visibility.HidesOn(settingKey)
-        if hidden then
+        if OwnFrame(key) then
+            -- FlareUI's own stance, pet and possess bars hide by their state driver (ActionBarsSmall.lua: BarHidden)
+            if ns.OwnBars.UpdateVisibilityAll then ns.OwnBars.UpdateVisibilityAll() end
+        elseif hidden then
             ApplySecureHide(key, true)
             if inEditMode then
                 ForEachFrameOfKey(key, KeepHiddenInEditMode, settingKey)
@@ -1928,9 +1988,10 @@ function Visibility:Refresh()
         end
         -- the gryphons are children of bar 1 (MainActionBar.EndCaps) and took its alpha on every choice: with a
         -- rule of their own (or a fade group) they ignore it and fade on that; on Always they follow bar 1, as
-        -- Blizzard's do, so whatever dims the bar dims them too (GitHub #220: OLEDGuard's idle fade)
+        -- Blizzard's do, so whatever dims the bar dims them too (another addon's idle fade)
         if e.cap and frame and frame.SetIgnoreParentAlpha and not frame:IsForbidden() then
-            local own = ElementOn(e) and (self:GetShow(key) ~= "always" or self:GetGroup(key) > 0)
+            -- (an Opacity under 100 on Always is the gryphon's own too: bar 1's would dim it twice)
+            local own = ElementOn(e) and (self:GetShow(key) ~= "always" or self:GetGroup(key) > 0 or self:GetMaxAlpha(key) < 100)
             pcall(frame.SetIgnoreParentAlpha, frame, own and true or false)
         end
         if e.threat and self:GetShow(key) == "meter" then
@@ -2000,8 +2061,11 @@ function Visibility:Refresh()
                     if e.keepAlpha then e.faded = true end
                     if e.own then unitValues[key] = editing and 1 or 0 end
                 elseif show == "always" or show == "inuse" then
+                    -- Opacity on Always too (100 until set); Only When in Use stays at full strength
+                    local top = (show == "always" and not e.noOpacity and not e.keepAlpha)
+                        and math_max(10, math_min(100, self:GetMaxAlpha(settingsKey))) / 100 or 1
                     if not e.keepAlpha then
-                        ApplyElementAlpha(frame, key, 1)
+                        ApplyElementAlpha(frame, key, top)
                     elseif e.faded then
                         -- Blizzard's own Opacity back: it applies it only when that setting changes
                         e.faded = nil
@@ -2009,7 +2073,7 @@ function Visibility:Refresh()
                         local ok, opacity = pcall(frame.GetSettingValue, frame, setting and setting.Opacity)
                         ApplyElementAlpha(frame, key, ok and type(opacity) == "number" and opacity > 0 and opacity / 100 or 1)
                     end
-                    if e.own then unitValues[key] = 1 end
+                    if e.own then unitValues[key] = top end
                 else
                     local group = self:GetGroup(key)
                     local owner = (key == "quest" and ns.ObjectiveTracker) or ((key == "buffs" or key == "debuffs") and ns.Auras)

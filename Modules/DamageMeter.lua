@@ -289,6 +289,17 @@ function DamageMeter.SkinBackdrop(skin, db)
     skin:SetBackdrop({ bgFile = bgTexture, edgeFile = borderTexture, tile = false, tileSize = 0, edgeSize = ns.BorderEdgeSize(borderTexture, 16), insets = { left = 3, right = 3, top = 3, bottom = 3 } })
 end
 
+-- YOUR PINNED BAR: Blizzard pins your own row over the list's edge while you're past the rows that fit
+-- (ShowLocalPlayerEntry, again on every update and scroll). FlareUI hides it: at some window heights it
+-- covered a row that was still in view, and while scrolling your row could show twice. Your row stays in
+-- the list.
+function DamageMeter.HidePinned(window)
+    local d = GetDb()
+    if not (d and d.enabled) or window:IsForbidden() then return end
+    local entry = window.GetLocalPlayerEntry and window:GetLocalPlayerEntry()
+    if entry then entry:Hide() end
+end
+
 local function UpdateSkinFrame(window, db)
     if not window or window:IsForbidden() then return end
     local skin = CreateOrGetSkinFrame(window)
@@ -316,6 +327,12 @@ local function UpdateSkinFrame(window, db)
             if b and b.SetAlpha then b:SetAlpha(0) end
         end)
     end
+
+    if window.ShowLocalPlayerEntry and not window.FlareUI_PinHooked then
+        window.FlareUI_PinHooked = true
+        hooksecurefunc(window, "ShowLocalPlayerEntry", DamageMeter.HidePinned)
+    end
+    DamageMeter.HidePinned(window)   -- (one already showing before the hook)
 
     -- (in the chat the chat's frame is the meter's)
     local frameDb = db
@@ -820,6 +837,7 @@ local function ApplyBarFont(entry, db)
     DamageMeter.ApplyBarTexture(statusBar, db)
     DamageMeter.ApplyRowBorder(statusBar, db)
     DamageMeter.RowRoom(entry, statusBar, db)
+    DamageMeter.RowIcon(entry, db)
 end
 
 -- A row's name font: the chosen font for a name with no Russian letters, else the Cyrillic twin.
@@ -859,8 +877,7 @@ end
 
 -- ROW BORDERS: each bar in FlareUI Thin, as the unit frames' bars, over a dark fill.
 -- Blizzard's bright edge and its shadow (or Bordered style's frame) behind the bar go: hidden by alpha, as
--- Blizzard shows them again on every style change. The way ElvUI restyles these rows (its code is all rights
--- reserved: nothing taken). The border reaches 4 px past the bar, as the unit frames' (FlareUI Thin's line
+-- Blizzard shows them again on every style change. The border reaches 4 px past the bar, as the unit frames' (FlareUI Thin's line
 -- sits 3 px into its art: on the bar's edge the fill showed past it). Only the bar: the class icon
 -- stays beside it.
 DamageMeter.ROW_BORDER = { inset = 4, edge = 8, fill = 0.55, file = "FlareUI Thin" }
@@ -954,19 +971,93 @@ end
 function DamageMeter.RowRoom(entry, bar, db)
     if not (db and db.enabled and entry and bar and entry.ShouldShowBarIcons) then return end
     local inset = DamageMeter.ROW_BORDER.inset
-    if not entry:ShouldShowBarIcons() then bar:SetPoint("LEFT", entry, "LEFT", inset, 0) end
+    if not entry:ShouldShowBarIcons() then
+        bar:SetPoint("LEFT", entry, "LEFT", inset, 0)
+    elseif type(entry.Icon) == "table" then
+        -- the icon wears its own border (DamageMeter.RowIcon): the bar's starts clear of it. On the icon's
+        -- frame, not its texture, which may hold a secret spec icon.
+        bar:SetPoint("LEFT", entry.Icon, "RIGHT", inset + 2, 0)
+    end
     local thin = Enum.DamageMeterStyle and Enum.DamageMeterStyle.Thin
     local name = thin and entry.GetStyle and entry:GetStyle() == thin and entry.GetName and entry:GetName()
     if type(name) == "table" then bar:SetPoint("TOP", name, "BOTTOM", 0, -inset) end
 end
 
--- A row whose fill is Blizzard's atlas again gets the chosen texture back (a report: it went after a while;
+-- ROW ICONS: the class, spec or spell icon beside each bar in the square bevel of FlareUI's buffs and
+-- Cooldown Manager bars (Auras.lua AU.StyleIcon's art): the icon a little in, clipped to the bevel's
+-- corners. Its crop stays Blizzard's: a class icon is an atlas, and a crop set over an atlas shows the
+-- wrong part of its sheet. The border sits on the icon's frame and shows only while the icon does
+-- (icons on, a picture set: a creature has none). Off puts Blizzard's icon back.
+DamageMeter.ROW_ICON = { border = "Interface\\AddOns\\FlareUI\\Media\\Auras\\IconBorder",
+                         mask = "Interface\\AddOns\\FlareUI\\Media\\Auras\\IconMask", inset = 6 / 128 * 6 / 7,
+                         size = 24 }   -- (Blizzard's icon frame, DamageMeterEntry.xml)
+function DamageMeter.KeepIconSize(entry, height)
+    if not entry or (entry.IsForbidden and entry:IsForbidden()) then return end
+    entry.fuiBarHeight = height
+    DamageMeter.RowIcon(entry, GetDb())
+end
+function DamageMeter.IconHasArt(tex)
+    local secret = issecretvalue or function() return false end
+    local atlas = tex.GetAtlas and tex:GetAtlas()
+    if secret(atlas) or atlas then return true end
+    local file = tex.GetTexture and tex:GetTexture()
+    return secret(file) or file ~= nil
+end
+function DamageMeter.RowIcon(entry, db)
+    local holder = entry and type(entry.Icon) == "table" and entry.Icon
+    local tex = holder and holder.Icon
+    if not (tex and tex.AddMaskTexture) or (holder.IsForbidden and holder:IsForbidden()) then return end
+    local on = db and db.enabled and true or false
+    local p = holder.fuiIcon
+    if not p then
+        if not on then return end
+        local look = DamageMeter.ROW_ICON
+        p = { frame = CreateFrame("Frame", nil, holder) }
+        p.frame:SetAllPoints(holder)
+        p.frame:SetFrameLevel(holder:GetFrameLevel() + 2)
+        p.border = p.frame:CreateTexture(nil, "OVERLAY", nil, 1)
+        p.border:SetAllPoints(holder)
+        p.border:SetTexture(look.border)
+        local c = ns.BORDER_COLOR
+        p.border:SetVertexColor(c.r, c.g, c.b)
+        p.mask = holder:CreateMaskTexture()
+        p.mask:SetAllPoints(holder)
+        p.mask:SetTexture(look.mask, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        holder.fuiIcon = p
+    end
+    -- the icon as tall as the row (not Blizzard's 24 px beside taller bars); the height
+    -- comes from SetBarHeight (the window's setting, a plain number), never read off the row
+    local height = entry.fuiBarHeight
+    local size = (on and type(height) == "number" and height > 0) and height or DamageMeter.ROW_ICON.size
+    if p.size ~= size then
+        p.size, p.on = size, nil
+        holder:SetSize(size, size)
+    end
+    if p.on ~= on then
+        p.on = on
+        tex:ClearAllPoints()
+        if on then
+            local inset = size * DamageMeter.ROW_ICON.inset
+            tex:SetPoint("TOPLEFT", holder, "TOPLEFT", inset, -inset)
+            tex:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -inset, inset)
+            tex:AddMaskTexture(p.mask)
+        else
+            tex:SetAllPoints(holder)
+            tex:RemoveMaskTexture(p.mask)
+        end
+    end
+    local shown = on and ((not entry.ShouldShowBarIcons) or entry:ShouldShowBarIcons()) and DamageMeter.IconHasArt(tex)
+    p.frame:SetShown(shown and true or false)
+end
+
+-- A row whose fill is Blizzard's atlas again gets the chosen texture back (it can go after a while;
 -- nothing in Blizzard's code sets it again, so whatever did is undone here)
 function DamageMeter.KeepBarTexture(entry)
     local bar = entry and not entry:IsForbidden() and (entry.GetStatusBar and entry:GetStatusBar() or entry.StatusBar)
     if bar then
         DamageMeter.ApplyRowBorder(bar, GetDb())
         DamageMeter.RowRoom(entry, bar, GetDb())
+        DamageMeter.RowIcon(entry, GetDb())
     end
     local want = bar and bar.fuiBarTexture
     if want == nil then
@@ -1000,6 +1091,10 @@ local function HookEntryFonts()
     if mixin and not DamageMeter.FlareUI_EntryHooked and type(mixin.SetTextScale) == "function" then
         DamageMeter.FlareUI_EntryHooked = true
         hooksecurefunc(mixin, "SetTextScale", RestyleEntry)
+        -- each style set-up (SetStyle, SetShowBarIcons) puts Blizzard's bar points back: the breakdown
+        -- window calls it after Init, and its Thin rows would lose the bar's room under the name
+        if type(mixin.UpdateStyle) == "function" then hooksecurefunc(mixin, "UpdateStyle", DamageMeter.KeepBarTexture) end
+        if type(mixin.SetBarHeight) == "function" then hooksecurefunc(mixin, "SetBarHeight", DamageMeter.KeepIconSize) end
         -- (each update of a row)
         for _, name in ipairs({ "DamageMeterSourceEntryMixin", "DamageMeterSpellEntryMixin" }) do
             local own = _G[name]
@@ -1015,8 +1110,11 @@ local function HookEntry(entry)
         entry.FlareUI_FontHooked = true
         hooksecurefunc(entry, "SetTextScale", RestyleEntry)
         if type(entry.Init) == "function" then hooksecurefunc(entry, "Init", DamageMeter.KeepBarTexture) end
+        if type(entry.UpdateStyle) == "function" then hooksecurefunc(entry, "UpdateStyle", DamageMeter.KeepBarTexture) end
+        if type(entry.SetBarHeight) == "function" then hooksecurefunc(entry, "SetBarHeight", DamageMeter.KeepIconSize) end
     end
 end
+DamageMeter.HookEntry = HookEntry   -- (tests)
 
 --------------------------------------------------
 -- 14. SCROLL BOX FONT REFRESH (Refresh only: see HELPERS)
@@ -1317,6 +1415,8 @@ local function FillRow(row, data, top, window, db, index, height, spacing)
         row:SetPoint("TOPLEFT", row:GetParent(), "TOPLEFT", 0, -(index - 1) * (height + spacing))
         row:SetPoint("TOPRIGHT", row:GetParent(), "TOPRIGHT", 0, -(index - 1) * (height + spacing))
         row:SetBarHeight(height)
+        row.fuiBarHeight = height
+        DamageMeter.RowIcon(row, db)
     end
     local scale = window.GetTextScale and window:GetTextScale() or 1
     if row.ftScale ~= scale then
@@ -1356,6 +1456,7 @@ local function FillRow(row, data, top, window, db, index, height, spacing)
         else
             icon:SetTexture(nil)
         end
+        DamageMeter.RowIcon(row, db)
     end
     -- the texts only when what they show changed
     if row.ftRank ~= data.rank or row.ftName ~= data.name then
@@ -1408,9 +1509,7 @@ end
 -- Settings > Damage Meter open with no enemy targeted: sample rows, so the Threat tab's options can
 -- be seen. A tank, you closing in on the pull line, and two more.
 local PULL_WARN = 85   -- Pull Warning starts here (100 = you pull the mob)
--- Pull Warning Sound's choices (Settings/Pages/DamageMeter.lua dm.pullSound; the panel previews them)
-DamageMeter.PULL_SOUNDS = { raidwarning = "RAID_WARNING", bosswhisper = "RAID_BOSS_EMOTE_WARNING",
-    readycheck = "READY_CHECK", alarm = "ALARM_CLOCK_WARNING_3" }
+-- Pull Warning Sound plays from the shared alert list (ns.PlayAlertSound, Modules/Chat.lua)
 
 local function SampleThreat()
     local s = threatScratch
@@ -1501,8 +1600,8 @@ local function UpdateThreatView(window, view)
     local warning = near and canaccessvalue(fighting) and fighting or false
     if warning and not DamageMeter.pullWarned and db.threatPullSound then
         -- Pull Warning Sound (threatPullSoundKit; Raid Warning by default)
-        local kit = DamageMeter.PULL_SOUNDS[db.threatPullSoundKit or "raidwarning"] or "RAID_WARNING"
-        PlaySound(SOUNDKIT[kit] or SOUNDKIT.RAID_WARNING or 8959, "Master")
+        local pick = db.threatPullSoundKit
+        ns.PlayAlertSound(ns.ALERT_SOUNDS[pick] and pick or "raidwarning")
     end
     DamageMeter.pullWarned = warning and true or nil
     local top = list[1] and list[1].value or 0
@@ -1793,7 +1892,7 @@ function FlareUI_ToggleThreatMeter()
     if next(views) then
         ToggleThreatViews()
     else
-        print("|cff00ff00FlareUI:|r " .. L["turn on the Damage Meter in the FlareUI settings (and Blizzard's damage meter) to use the threat view."])
+        ns.Print(L["Turn on the Damage Meter in the FlareUI settings (and Blizzard's damage meter) to use the threat view."])
     end
 end
 
@@ -2233,8 +2332,8 @@ do
 
         Size()
         Place()
-        LEM:AddFrame(f, OnMoved, DEFAULTS, L["Threat Meter"])
-        LEM:AddFrameSettings(f, Settings())
+        LEM:AddFrame(f, OnMoved, DEFAULTS, L["FlareUI Threat Window"])
+        LEM:AddFrameSettings(f, function() return Settings() end)
         LEM:RegisterCallback("layout", function(layoutName) Place(layoutName) end)
         LEM:RegisterCallback("enter", function() EditMode(true) end)
         LEM:RegisterCallback("exit", function() EditMode(false) end)
@@ -3754,7 +3853,7 @@ function DamageMeter.Report.Send(window, chatType, target)
     if DamageMeter.Report.Blocked() then return end
     local lines = DamageMeter.Report.Build(window)
     if not lines then
-        print("|cffCC9957FlareUI|r: " .. L["Nothing to report."])
+        ns.Print(L["Nothing to report."])
         return
     end
     local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or _G.SendChatMessage
@@ -4276,8 +4375,19 @@ function DamageMeter.SampleValueText(amount, total, seconds, numbers)
     return (_G.DAMAGE_METER_ENTRY_FORMAT_COMPACT or "%s (%s)"):format(value, perSecond)
 end
 
+-- The meter settings with the settings row under the mouse applied (Frame Style, Border, Bar
+-- Texture, Background Opacity, Combat Timer preview before they're picked): a copy of the saved table
+function DamageMeter.SampleDb(db, spec)
+    local field = db and spec and spec.value ~= nil and type(spec.path) == "string" and spec.path:match("^damagemeter%.([%w_]+)$")
+    if not field then return db end
+    local copy = {}
+    for k, v in pairs(db) do copy[k] = v end
+    copy[field] = spec.value
+    return copy
+end
+
 function DamageMeter.DrawSample(f, kind)
-    local db = GetDb()
+    local db = DamageMeter.SampleDb(GetDb(), ns.SettingsPreview and ns.SettingsPreview.activeSpec)
     if not db then f:Hide() return 0, 0 end
     local look = DamageMeter.sampleLook
     local showThreat = kind == "threat"

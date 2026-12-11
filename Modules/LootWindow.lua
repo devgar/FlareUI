@@ -2,7 +2,7 @@ local _, ns = ...
 local L = ns.L
 
 --------------------------------------------------
--- LOOT WINDOW (Bags & Looting > Looting > Loot Window, off; PR #146 by Xentinus)
+-- LOOT WINDOW (Bags & Looting > Looting > Loot Window, off)
 -- FlareUI's loot window in place of Blizzard's corpse and chest loot window, built
 -- like the loot roll window: its border and rock at full strength, its font; the item marks follow the
 -- Bags options (Item Level, Junk, BoE, Uncollected, Skin Item Slots), the owned count always shows, and
@@ -92,18 +92,21 @@ end
 
 function LW:ShouldLoad()
     local db = GetDb()
+    -- (at every login, so Fonts > Loot Window holds the copy even while the window is off)
+    ns.SeedFont(db, "lootRollFont", "lootWindowFont", "lootWindowFontSeeded")
     return db and ns.BagModuleOn() and db.lootWindow and _G.LootFrame and not ns.IsGamepadUI() and true or false
 end
 
 --------------------------------------------------
 -- THE WINDOW AND ITS ROWS
 -- Built on first use. Rows are pooled by position; a looted row leaves and the ones below move up
--- without moving. Names in the loot roll window's font (tweaks.lootRollFont, small lines two sizes
--- smaller), the title in the Damage Meter's header font, as on the loot roll window.
+-- without moving. Names in the window's own font (tweaks.lootWindowFont, small lines two sizes
+-- smaller; it starts as a copy of the loot roll window's, which it had before: ShouldLoad), the title in the
+-- Damage Meter's header font, as on the loot roll window.
 --------------------------------------------------
 local function StyleText(fs, small)
     local db = GetDb()
-    local font = db and db.lootRollFont or {}
+    local font = db and db.lootWindowFont or {}
     local size = font.size or 12
     if small then size = math.max(6, size - 2) end
     local flags = font.flags or ""
@@ -702,7 +705,7 @@ function LW:Refresh()
     if current then Render() end
 end
 
--- the window's font (the loot roll window's) and the item levels' (tweaks.bagItemLevelFont), live
+-- the window's font (Fonts > Loot Window) and the item levels' (tweaks.bagItemLevelFont), live
 function LW:ApplyFont()
     for fs, small in pairs(texts) do StyleText(fs, small) end
     StyleTitle()
@@ -922,13 +925,9 @@ local function OnEvent(_, event, a, b)
         LW.session = (LW.session or 0) + 1
         if LW.gamepad or LW.blizzard or LW.PlumberOwnsLoot() then return end
         OpenSound(b)
-        -- a new loot while the window is still up: its rows, not the old ones
-        if win:IsShown() then
-            ShowSlots()
-            return
-        end
         -- auto loot too: Blizzard's window opens for every loot (LootFrame.lua OnEvent) and its rows
-        -- go as the items are taken, until LOOT_CLOSED hides it
+        -- go as the items are taken, until LOOT_CLOSED hides it. A new loot while the window is still
+        -- up shows its rows, not the old ones.
         ShowSlots()
     elseif event == "BAG_UPDATE_DELAYED" then
         if win:IsShown() then
@@ -977,7 +976,7 @@ function LW.HideBlizzardBox(hide)
     local frame = _G.LootFrame
     if not frame then return end
     frame:SetAlpha(hide and 0 or 1)
-    -- (chiefballsy) its Edit Mode box ignores the frame's alpha (ignoreParentAlpha in
+    -- its Edit Mode box ignores the frame's alpha (ignoreParentAlpha in
     -- EditModeSystemSelectionBaseTemplate), so it needs its own
     if frame.Selection then
         frame.Selection:SetAlpha(hide and 0 or 1)

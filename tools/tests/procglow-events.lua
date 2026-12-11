@@ -131,7 +131,7 @@ end
 local function revenge()
     local kind = { { "spell", 6573 }, { "macro", 6573, "spell" }, { "item", 42 } }
     local t = setup("WARRIOR", kind)
-    -- (Jenny Delight 12-05) each glow that lights asks for Rumble on Procs (GamepadMode.lua throttles it)
+    -- each glow that lights asks for Rumble on Procs (GamepadMode.lua throttles it)
     local rumbles = 0
     t.ns.ProcRumble = function() rumbles = rumbles + 1 end
     t.facts.usable[1], t.facts.usable[2] = true, true
@@ -190,7 +190,7 @@ local function revenge()
     t.send("ACTIONBAR_SLOT_CHANGED", 3)
     t.advance(0.1)
     assert(t.shown(3), "a slot change must evict its cached item")
-    -- (12-07) a short window stays lit while only rage is short; out of the window it goes dark
+    -- a short window stays lit while only rage is short; out of the window it goes dark
     t.facts.usable[3], t.facts.short[3] = false, true
     t.send("ACTIONBAR_UPDATE_USABLE")
     t.advance(0.1)
@@ -203,7 +203,7 @@ local function revenge()
     assert(not t.shown(3) and not t.registered("UNIT_COMBAT"))
 end
 
--- (12-07) Hot Streak: Pyroblast lights once it casts far faster than usual next to Fireball, as DaylightUI reads it
+-- Hot Streak: Pyroblast lights once it casts far faster than usual next to Fireball, as DaylightUI reads it
 local function hotStreak()
     local t = setup("MAGE", { { "spell", 11366 } })
     local info = t.facts.spellInfo
@@ -236,7 +236,7 @@ local function mage()
     assert(t.shown(1) and t.shown(2) and not t.registered("UNIT_HEALTH"))
     t.advance(3.1)
     assert(not t.shown(1) and t.shown(2), "only the timed proc expires")
-    -- (perf 11-30) the Cooldown Manager safety read runs in a fight only
+    -- the Cooldown Manager safety read runs in a fight only
     local outside = t.tickers()
     t.send("PLAYER_REGEN_DISABLED")
     assert(t.tickers() == outside + 1, "a fight starts the safety read")
@@ -302,7 +302,7 @@ local function mage()
     assert(reads == 0 and t.tickers() == 0, "a viewer change while switched off reads nothing")
 end
 
--- (cellander 11-27) Improved Stormstrike: its cooldown ending early lights Stormstrike until it is cast again
+-- Improved Stormstrike: its cooldown ending early lights Stormstrike until it is cast again
 local function stormstrike()
     local t = setup("SHAMAN", { { "spell", 17364 } })
     t.enable(true)
@@ -326,7 +326,7 @@ local function stormstrike()
     cd[17364] = { isActive = false }                          -- runs out on its own at 7.6 s: no reset
     t.send("SPELL_UPDATE_COOLDOWN"); t.advance(0)
     assert(not t.shown(1), "a cooldown running out is not a reset")
-    -- (cellander 11-28) another spell's global cooldown, longer than the second left: no reset
+    -- another spell's global cooldown, longer than the second left: no reset
     cd[17364] = { isActive = true, isOnGCD = false }
     t.send("SPELL_UPDATE_COOLDOWN"); t.advance(7)
     cd[17364] = { isActive = true, isOnGCD = true }           -- Lightning Shield at 7 s: its 1.5 s global shows
@@ -341,7 +341,7 @@ local function stormstrike()
     assert(t.shown(1))
     t.advance(8.1)
     assert(not t.shown(1), "an unused reset fades after the cooldown length")
-    -- (cellander 11-29) no event when a cooldown ends: the poll sees it. A cast after an unseen end
+    -- no event when a cooldown ends: the poll sees it. A cast after an unseen end
     -- starts a new cooldown, and a reset early in it lights once the global cooldown ends, also unseen
     cd[17364] = { isActive = true, isOnGCD = false }          -- cast
     t.send("SPELL_UPDATE_COOLDOWN"); t.advance(8)
@@ -506,7 +506,47 @@ local function maelstrom()
     assert(not t.shown(1))
 end
 
+-- Proc Glow off with FlareUI's own action bars: their buttons have no glow of their own, so the game's
+-- flagged procs still glow (as Blizzard's buttons did); FlareUI's extras stay off
+local function gameOnly()
+    local t = setup("WARRIOR", { { "spell", 6573 }, { "spell", 133 } })
+    local active = true
+    t.ns.OwnBars = { Active = function() return active end }
+    -- built after the list was made: the list comes from the own bars' names
+    t.ns.ACTION_BAR_PREFIXES[1] = "OwnButton"
+    local own = {}
+    for slot = 1, 2 do
+        local button = F.frame("CheckButton")
+        button.action = slot
+        function button:GetSize() return self:GetWidth(), self:GetHeight() end
+        button:SetSize(40, 40)
+        own[slot], t.env["OwnButton" .. slot] = button, button
+    end
+    local function lit(button) return button.FlareUI_ProcGlow and button.FlareUI_ProcGlow:IsShown() or false end
+    t.ns.ProcGlow.Rescan()
+    t.advance(0)
+    assert(t.registered("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW") and not t.registered("ACTIONBAR_UPDATE_USABLE"),
+        "only the game's own glow events")
+    t.facts.usable[1] = true
+    t.send("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", 6572)
+    t.advance(0)
+    assert(lit(own[1]) and not lit(own[2]), "a flagged spell glows (every rank, by name)")
+    assert(not t.shown(1), "on the own bars' buttons, not Blizzard's hidden ones")
+    t.send("SPELL_ACTIVATION_OVERLAY_GLOW_HIDE", 6572)
+    t.advance(0)
+    assert(not lit(own[1]), "and goes out with the game's")
+    -- Blizzard's own bars back: Blizzard's buttons glow themselves, nothing of ours runs
+    t.send("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", 6572)
+    t.advance(0)
+    assert(lit(own[1]))
+    active = false
+    t.ns.ProcGlow:Refresh()
+    t.advance(0)
+    assert(not lit(own[1]) and not t.registered("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW"))
+end
+
 revenge()
+gameOnly()
 mage()
 hotStreak()
 stormstrike()

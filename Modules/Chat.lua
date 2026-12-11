@@ -114,17 +114,11 @@ local ICON_SOCIAL   = "Interface\\AddOns\\FlareUI\\Media\\Icons\\ChatSocial.tga"
 --------------------------------------------------
 
 -- Chat addons that replace Blizzard's chat windows: while one is loaded FlareUI's chat steps back
--- (ShouldLoad), and every check below reads as off. Known once at login.
-local OTHER_CHAT_ADDONS = { "Chattynator" }
+-- (ShouldLoad), and every check below reads as off. Known once at login. The list: Compat.lua, part "chat"
+-- (Chattynator; ElvUI while its chat is on)
 function Chat:GetOtherChatAddon()
     if self.otherAddon == nil then
-        self.otherAddon = false
-        for _, name in ipairs(OTHER_CHAT_ADDONS) do
-            if C_AddOns.IsAddOnLoaded(name) then
-                self.otherAddon = C_AddOns.GetAddOnMetadata(name, "Title") or name
-                break
-            end
-        end
+        self.otherAddon = ns.Compat and ns.Compat.Owner("chat") or false
     end
     return self.otherAddon or nil
 end
@@ -144,7 +138,7 @@ function Chat:WarnOfClash()
     global.chatClashSaid = global.chatClashSaid or {}
     if global.chatClashSaid[name] then return end
     global.chatClashSaid[name] = true
-    print("|cffCC9957FlareUI:|r " .. L["%s changes the chat too, so it can look doubled or broken. Use only one of the two."]:format(title))
+    ns.Print(L["%s changes the chat too, so it can look doubled or broken. Use only one of the two."]:format(title))
 end
 
 local function GetDb()
@@ -351,13 +345,21 @@ local function UpdateCopyButton(chatFrame, db)
     btn:SetShown(not (chatFrame.isDocked and Chat:MeterTabActive()))
 end
 
+-- the bottom right corner, above an Inside input box when the lines are lifted over it (EditExtras.Push):
+-- under the box it could not be clicked
+function Chat.PlaceScrollButton(chatFrame)
+    local btn = chatFrame.ScrollToBottomButton
+    if not btn then return end
+    btn:ClearAllPoints()
+    btn:SetPoint("BOTTOMRIGHT", chatFrame, "BOTTOMRIGHT", -3, 3 + (chatFrame.FlareUI_LinesUp or 0))
+end
+
 local function RepositionScrollToBottomButton(chatFrame)
     if not chatFrame or chatFrame:IsForbidden() then return end
     local btn = chatFrame.ScrollToBottomButton
     if not btn then return end
     btn:SetParent(chatFrame)
-    btn:ClearAllPoints()
-    btn:SetPoint("BOTTOMRIGHT", chatFrame, "BOTTOMRIGHT", -3, 3)
+    Chat.PlaceScrollButton(chatFrame)
     local level = chatFrame:GetFrameLevel() or 0
     btn:SetFrameLevel(level + 3)
     btn:SetAlpha(0.8)
@@ -1882,7 +1884,12 @@ function Chat:OpenContextMenu(tabButton, chatFrame)
             -- the main window first; only other temporary windows (the pet battle log) just close
             local whisper = chatFrame.chatType == "WHISPER" or chatFrame.chatType == "BN_WHISPER"
             local label = whisper and CLOSE_CHAT_WHISPER_WINDOW or CLOSE_CHAT_WINDOW
-            rootDescription:CreateButton(label, function() Chat.CloseWindow(chatFrame) end)
+            -- (a hidden name: only the tab's secure middle-click can close it, Chat.WhisperHidden)
+            local hidden = Chat.WhisperHidden(chatFrame)
+            local close = rootDescription:CreateButton(hidden and L["Middle-Click the Tab to Close"] or label, function()
+                Chat.CloseWindow(chatFrame)
+            end)
+            if hidden then close:SetEnabled(false) end
         end
     end)
 end
@@ -1953,7 +1960,7 @@ function Chat:KillGeneralDockManager()
         -- the Gamepad UI's tab bar is Blizzard's own tabs, which sit in this dock (at alpha 0 they would
         -- be clickable but invisible): hidden outside the Gamepad UI only. In the Gamepad UI the tabs
         -- fade with the chat (Chat:FadeApply).
-        dock:SetAlpha(ns.IsGamepadUI() and (Chat.fadeAlpha or 1) or 0)
+        if ns.IsGamepadUI() and ns.FadeBlizzard then ns.FadeBlizzard(dock, Chat.fadeAlpha or 1) else dock:SetAlpha(0) end
         dock:EnableMouse(false)
         dock:SetScript("OnUpdate", nil); dock:SetScript("OnEnter", nil); dock:SetScript("OnLeave", nil)
 
@@ -2160,7 +2167,7 @@ end
 local TAB_MARKER_WIDTH, TAB_MARKER_HEIGHT = 2, 16
 
 -- How many windows lead the dock list and stay put: General only. The Combat Log moves freely
--- (Blizzard only docks it second on a chat reset, and players asked to move it to the end).
+-- (Blizzard only docks it second on a chat reset).
 local function FixedWindowCount()
     return 1
 end
@@ -2512,6 +2519,22 @@ local function UpdateTabMarker(scrollFrame)
     marker:Show()
 end
 
+-- THE SAVED ORDER. At login the game docks the windows by ID, each at its saved place in a list that does not hold
+-- the later IDs yet, so an order with a high ID in front of a low one came back changed. Each window's saved place is
+-- therefore the one it must be put in at that moment: behind the windows with a lower ID that stand in front of it.
+-- After every save of the game's (FCF_SaveDock) and once as the chat loads.
+function Chat.SaveDockOrder()
+    local list = GeneralDockManager and GeneralDockManager.DOCKED_CHAT_FRAMES
+    if not (list and SetChatWindowDocked) then return end
+    for i = 1, #list do
+        local id, place = list[i]:GetID(), 1
+        for j = 1, i - 1 do
+            if list[j]:GetID() < id then place = place + 1 end
+        end
+        if place ~= i then SetChatWindowDocked(id, place) end
+    end
+end
+
 -- Moves a docked window in front of `before` (or to the end) and saves the new order
 local function MoveDockedWindow(frame, before)
     local dock = GeneralDockManager
@@ -2648,11 +2671,29 @@ function TabHit.LetThrough(btn)
     btn:EnableMouse(not (btn.scrollFrame.FlareUI_Docked and btn.realTab and TabHit.boxed[btn.realTab]))
 end
 
+-- A whisper window whose person the game hides from addons (its name is secret, its lists can't be read). Blizzard's
+-- FCF_PopInWindow and FCF_Close both look that name up, so from addon code they stop half-way: the window would stay
+-- registered, and that person's next whispers would go to a window off screen.
+function Chat.WhisperHidden(chatFrame)
+    if not (chatFrame and (chatFrame.chatType == "WHISPER" or chatFrame.chatType == "BN_WHISPER")) then return false end
+    local function Locked(list) return type(list) == "table" and not canaccesstable(list) end
+    local main = _G.DEFAULT_CHAT_FRAME
+    return not canaccessvalue(chatFrame.chatTarget) or Locked(chatFrame.privateMessageList)
+        or Locked(main and main.excludePrivateMessageList)
+end
+
+-- Middle-click on such a window's tab: the box clicks Blizzard's own tab, which closes it as Blizzard's code
+function TabHit.SecureClose(btn)
+    local frame = btn and btn.realTab and btn.chatFrame
+    return frame and frame.isTemporary and not IsPopped(frame) and Chat.WhisperHidden(frame) and "click" or nil
+end
+
 local function HitPreClick(self)
     if InCombatLockdown() then return end
     local btn = self.tab
     self:SetAttribute("clickbutton", btn and btn.realTab or nil)
     self:SetAttribute("type1", TabSwitchAllowed(btn) and "click" or nil)
+    self:SetAttribute("type3", TabHit.SecureClose(btn))
 end
 
 -- Closes a chat window as Blizzard does: a window's channels (and a whisper window's person) go back to
@@ -2661,7 +2702,7 @@ end
 -- drawn over the main chat until /reload. It closes when the fight ends instead.
 -- plain: FCF_Close only, as the whisper tab's middle-click
 function Chat.CloseWindow(chatFrame, plain)
-    if not chatFrame then return end
+    if not chatFrame or Chat.WhisperHidden(chatFrame) then return end
     if InCombatLockdown() and (chatFrame:IsProtected() or DockProtected()) then
         local wait = Chat.closeAfterFight
         if not wait then
@@ -2674,7 +2715,8 @@ function Chat.CloseWindow(chatFrame, plain)
                 self.frames = {}
                 for frame, want in pairs(frames) do
                     -- (a whisper window Blizzard already closed or gave to someone else stays)
-                    if frame:IsShown() and frame.inUse ~= false and want.target == (frame.chatTarget or false) then
+                    if frame:IsShown() and frame.inUse ~= false and not Chat.WhisperHidden(frame)
+                        and want.target == (frame.chatTarget or false) then
                         Chat.CloseWindow(frame, want.plain)
                     end
                 end
@@ -2692,7 +2734,7 @@ function Chat.CloseWindow(chatFrame, plain)
     end
 end
 
--- Middle-click on a whisper tab closes it (Blizzard's own tabs do nothing on it)
+-- Middle-click on a whisper tab closes it (a hidden name's is closed by the box's secure click: TabHit.SecureClose)
 function TabHit.CloseWhisper(btn)
     local frame = btn and btn.chatFrame
     if frame and frame.isTemporary then Chat.CloseWindow(frame, true) end
@@ -2781,6 +2823,7 @@ function TabHit.Sync()
                             hit.tab = btn
                             hit:SetAttribute("clickbutton", btn.realTab)
                             hit:SetAttribute("type1", "click")
+                            hit:SetAttribute("type3", TabHit.SecureClose(btn))
                             hit:ClearAllPoints()
                             hit:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left / uiScale, bb * bs / uiScale)
                             hit:SetSize((right - left) / uiScale, (bt - bb) * bs / uiScale)
@@ -3353,6 +3396,9 @@ function EditExtras.Push(chatFrame, up)
     end
     chatFrame.FlareUI_LinesUp = up
     EditExtras.PlaceLines(chatFrame)
+    if chatFrame.ScrollToBottomButton and chatFrame.ScrollToBottomButton.FlareUI_Styled then
+        Chat.PlaceScrollButton(chatFrame)
+    end
 end
 
 -- The window the open box sits over: a docked box covers whichever docked window is shown, which
@@ -4069,7 +4115,7 @@ function Chat:StyleChatFrame(chatFrame, db)
     -- Blizzard's own alpha changes are overruled by FlareUI's target alpha
     if not chatFrame.FlareUI_AlphaHooked then
         Chat:SecureHook(chatFrame, "SetAlpha", function(frameParam, alpha)
-            if frameParam.FlareUI_IgnoreAlpha then return end
+            if frameParam.FlareUI_IgnoreAlpha or ns.IsGamepadUI() then return end
             local chatDb = GetDb()
             local target = chatDb and not Chat.Fades(chatDb) and 1 or frameParam.FlareUI_TargetAlpha
             if target and math_abs(alpha - target) > 0.001 then
@@ -4246,6 +4292,14 @@ end
 
 function Chat:SetChatFrameAlpha(chatFrame, alpha)
     if not chatFrame or chatFrame:IsForbidden() then return end
+    -- the Gamepad UI: the controller focuses the chat (LB+RB+Down), so its alpha is never written there;
+    -- an animation fades it (GamepadMode.lua ns.FadeBlizzard). The idle box and the meter tab are off there.
+    if ns.IsGamepadUI() and ns.FadeBlizzard then
+        chatFrame.FlareUI_TargetAlpha = alpha
+        ns.FadeBlizzard(chatFrame, alpha)
+        return
+    end
+    if ns.FadeBlizzard then ns.FadeBlizzard(chatFrame, nil) end
     if chatFrame.FlareUI_TargetAlpha == alpha and chatFrame:GetAlpha() == alpha then return end
     chatFrame.FlareUI_TargetAlpha = alpha
     chatFrame.FlareUI_IgnoreAlpha = true
@@ -4263,7 +4317,7 @@ function Chat:FadeApply(alpha)
     Chat.ApplyWindowFades()
     -- the Gamepad UI's tab bar is Blizzard's tabs in the dock: they fade with the chat
     local dock = _G.GeneralDockManager
-    if dock and ns.IsGamepadUI() and not dock:IsForbidden() then dock:SetAlpha(alpha) end
+    if dock and ns.IsGamepadUI() and ns.FadeBlizzard and not dock:IsForbidden() then ns.FadeBlizzard(dock, alpha) end
 end
 
 -- The pointer on a header button, or on the meter in the Meter tab
@@ -4694,7 +4748,14 @@ local function OnChatMessage(chatFrame, text, r, g, b, typeID, _, _, event)
     end
     -- a line into a window that isn't shown (another tab) doesn't wake the chat: its tab lights up
     -- (New Messages ticked: the chat fades, as Always can't be ticked with it)
-    if db and chatFrame:IsVisible() and Chat.ShowsMessages() and not Chat.ChatLinesOnly() then Chat:ShowChatFrame(chatFrame, db) end
+    -- One wake per window per frame: a busy window (the Combat Log in a raid) takes hundreds of lines a
+    -- second, and every line after the first in the same frame would set the same hold (GetTime() doesn't
+    -- move within a frame) and wake the fader again. The first line still wakes it at once.
+    if db and chatFrame.FlareUI_LineWokeAt ~= GetTime() and chatFrame:IsVisible() and Chat.ShowsMessages()
+            and not Chat.ChatLinesOnly() then
+        chatFrame.FlareUI_LineWokeAt = GetTime()
+        Chat:ShowChatFrame(chatFrame, db)
+    end
     -- a line under the Meter tab lights its window's tab (not the Combat Log's, which never stops)
     if Chat:MeterTabActive() and chatFrame ~= _G.ChatFrame2 and chatFrame == SelectedDocked()
         and Chat.LineGlows(chatFrame, typeID, db, event) then
@@ -4957,9 +5018,13 @@ function Chat.ApplyWantedChatStyle()
     end
 end
 
--- Whisper Sound (Tweaks): a sound as a whisper comes in, the Buff Reminders' choices
-Chat.WHISPER_SOUNDS = { raidwarning = "RAID_WARNING", alarm = "ALARM_CLOCK_WARNING_3", whisper = "TELL_MESSAGE",
-    toast = "UI_BNET_TOAST", ping = "MAP_PING", invite = "IG_PLAYER_INVITE" }
+-- The alert sounds FlareUI plays: Whisper Sound (Chat > Notifications) and the meter's Pull Warning
+-- Sound share this one list (DamageMeter.lua reads it; Chat.lua loads first). The panel's choices:
+-- Settings/Pages/Chat.lua S.ALERT_SOUND_CHOICES.
+ns.ALERT_SOUNDS = { raidwarning = "RAID_WARNING", alarm = "ALARM_CLOCK_WARNING_3", whisper = "TELL_MESSAGE",
+    toast = "UI_BNET_TOAST", ping = "MAP_PING", invite = "IG_PLAYER_INVITE",
+    bosswhisper = "RAID_BOSS_EMOTE_WARNING", readycheck = "READY_CHECK" }
+Chat.WHISPER_SOUNDS = ns.ALERT_SOUNDS
 -- "whisper" is Blizzard's own sound: the game plays it, FlareUI plays nothing (else it plays twice). Off or another sound mutes the game's file, so only FlareUI's
 -- plays. The mute outlives a reload, so it is remembered (global.tellMuted) and lifted when Chat goes off.
 Chat.TELL_FILE = 567421   -- the file SOUNDKIT.TELL_MESSAGE plays
@@ -4978,13 +5043,22 @@ function Chat.ApplyWhisperMute()
         if global then global.tellMuted = nil end
     end
 end
--- the speaker button on Blizzard while the game's sound is muted: lifted for the preview only
+-- the game's whisper sound played by FlareUI (the speaker button, or picked for another alert): a mute on it is
+-- lifted for that moment only
 function Chat.PreviewBlizzardWhisper()
     if Chat.tellMuted and UnmuteSoundFile then
         UnmuteSoundFile(Chat.TELL_FILE)
         C_Timer.After(2, function() if Chat.tellMuted and MuteSoundFile then MuteSoundFile(Chat.TELL_FILE) end end)
     end
     if SOUNDKIT and SOUNDKIT.TELL_MESSAGE then PlaySound(SOUNDKIT.TELL_MESSAGE, "Master") end
+end
+-- Every alert sound FlareUI plays goes through here (Chat Sounds, Pull Warning Sound, Buff Reminders' Sound and
+-- their speaker buttons): Whisper is heard even while the game's own is muted
+function ns.PlayAlertSound(pick)
+    if pick == "whisper" then return Chat.PreviewBlizzardWhisper() end
+    local kit = pick and ns.ALERT_SOUNDS[pick]
+    local id = kit and SOUNDKIT and SOUNDKIT[kit]
+    if id then PlaySound(id, "Master") end
 end
 function Chat.PlayWhisperSound(always)
     local db = GetDb()
@@ -5003,11 +5077,36 @@ function Chat.PlayWhisperSound(always)
     PlaySound(id, "Master")
 end
 
+-- Chat Sounds for guild messages and the raid leader: the saved key, and the shortest time between two sounds (guild
+-- chat can be busy). Never for your own lines: by their sender's GUID, and for the raid leader also by leading the
+-- raid yourself, since a GUID may be hidden in instances.
+Chat.LINE_SOUNDS = {
+    CHAT_MSG_GUILD = { key = "guildSound", gap = 5 },
+    CHAT_MSG_RAID_LEADER = { key = "raidLeaderSound", gap = 1, leader = true },
+}
+function Chat.OnLineSound(event, guid)
+    local def, db = Chat.LINE_SOUNDS[event], GetDb()
+    local pick = def and db and db[def.key] or "off"
+    if pick == "off" then return end
+    if def.leader and UnitIsGroupLeader("player") then return end
+    if canaccessvalue(guid) and guid ~= nil then
+        local mine = UnitGUID("player")
+        if canaccessvalue(mine) and guid == mine then return end
+    end
+    local now = GetTime()
+    if def.last and now - def.last < def.gap then return end
+    def.last = now
+    ns.PlayAlertSound(pick)
+end
+
 function Chat:Init()
     local whispers = CreateFrame("Frame")
     whispers:RegisterEvent("CHAT_MSG_WHISPER")
     whispers:RegisterEvent("CHAT_MSG_BN_WHISPER")
     whispers:SetScript("OnEvent", function() Chat.PlayWhisperSound() end)
+    local lines = CreateFrame("Frame")
+    for event in pairs(Chat.LINE_SOUNDS) do lines:RegisterEvent(event) end
+    lines:SetScript("OnEvent", function(_, event, ...) Chat.OnLineSound(event, (select(12, ...))) end)
     Chat:ApplyGamepadChatStyle()
     local ending = CreateFrame("Frame")
     ending:RegisterEvent("PLAYER_LOGOUT")
@@ -5110,6 +5209,8 @@ function Chat:Init()
         -- a window docked or undocked by Blizzard (at login, Reset Chat Windows) or by Pop Out / Dock
         local function RefreshSoon() C_Timer.After(0, function() Chat:RefreshWindows() end) end
         Chat:SecureHook("FCF_DockFrame", RefreshSoon)
+        Chat:SecureHook("FCF_SaveDock", Chat.SaveDockOrder)
+        Chat.SaveDockOrder()
         Chat:SecureHook("FCF_UnDockFrame", RefreshSoon)
 
         Chat:SecureHook("FCF_Close", function(frame, fallback)
@@ -5346,10 +5447,43 @@ local function ReadHistoryLines(cf, tags, out)
     return out
 end
 
+-- Where the saved history lives: FlareUI_ChatHistory, saved per character (the TOC), so one character's
+-- lines are never loaded on another. lines = the windows' lines; account = the account table's
+-- chatHistoryKey it was saved under. Resetting FlareUI empties the account table (a new key), so a
+-- character's history from before the reset is dropped, as it was when every character's history
+-- lived in that table. Older versions kept it in the account-wide character table: this character's
+-- lines move over once (when nothing is saved here yet) and leave that table; other characters' move
+-- when they log in. They leave it only once the store came from the saved file: a game not restarted
+-- since the update doesn't save the store yet, so until then the lines are kept in both places.
+function Chat.HistoryStore()
+    local store = _G.FlareUI_ChatHistory
+    if Chat.historyOnDisk == nil then Chat.historyOnDisk = type(store) == "table" end
+    if type(store) ~= "table" then
+        store = {}
+        _G.FlareUI_ChatHistory = store
+    end
+    local global = ns.db and ns.db.global
+    if not global then return store end
+    if global.chatHistoryKey == nil then global.chatHistoryKey = time() end
+    if store.account ~= global.chatHistoryKey then
+        store.lines, store.account = nil, global.chatHistoryKey
+    end
+    -- (a throwaway table while the character isn't known: nothing moves until it is)
+    local old = ns.CharDB()
+    if old.chatHistory ~= nil then
+        if store.lines == nil then store.lines = old.chatHistory end
+        if Chat.historyOnDisk then old.chatHistory = nil end
+    end
+    return store
+end
+
 function Chat:SaveHistory()
     local db = GetDb()
     if not db or not db.saveHistory then
-        ns.CharDB().chatHistory = nil
+        if ns.db then
+            Chat.HistoryStore().lines = nil
+            ns.CharDB().chatHistory = nil
+        end
         return
     end
 
@@ -5388,7 +5522,8 @@ function Chat:SaveHistory()
                 if #messages > 0 then history[i] = messages end
             end
         end
-        ns.CharDB().chatHistory = history
+        Chat.HistoryStore().lines = history
+        if not Chat.historyOnDisk then ns.CharDB().chatHistory = history end
     end)
 
     if not success then
@@ -5400,7 +5535,7 @@ end
 -- order: the last session, then this one. (Older saves hold plain strings, coloured in the text.)
 function Chat:RestoreHistory()
     local db = GetDb()
-    local history = ns.CharDB().chatHistory
+    local history = Chat.HistoryStore().lines
     if not (db and db.saveHistory and history) then return end
     for i, msgs in pairs(history) do
         local cf = _G["ChatFrame"..i]
@@ -5679,8 +5814,34 @@ function Chat.CreateSample(parent, kind)
     return f
 end
 
+-- The chat settings with the settings row under the mouse applied (a hovered choice previews before
+-- it's picked): a copy, never the saved table. Rows saved under one chat.* key, and the Names, Icons
+-- and Channel Names dropdowns, which write several.
+Chat.SAMPLE_TOGGLES = {
+    ["ch.names"] = { player = "formatPlayer", npc = "formatNPC", level = "showLevel" },
+    ["ch.icons"] = { linkIcons = "linkIcons", raceIcons = "raceIcons", classIcons = "classIcons", allyIcon = "allyIcon" },
+}
+function Chat.SampleDb(db, spec)
+    if not (db and spec and spec.value ~= nil) then return db end
+    local field = type(spec.path) == "string" and spec.path:match("^chat%.([%w_]+)$")
+    local toggles = Chat.SAMPLE_TOGGLES[spec.key]
+    if not (field or toggles or spec.key == "ch.channelNames") then return db end
+    local copy = {}
+    for k, v in pairs(db) do copy[k] = v end
+    if field then
+        copy[field] = spec.value
+    elseif toggles then
+        local on = {}
+        for token in tostring(spec.value):gmatch("[^,]+") do on[token] = true end
+        for token, key in pairs(toggles) do copy[key] = on[token] or false end
+    else
+        copy.channelNames, copy.shortChannels = spec.value, spec.value ~= "full"
+    end
+    return copy
+end
+
 function Chat.DrawSample(f)
-    local db = GetDb()
+    local db = Chat.SampleDb(GetDb(), ns.SettingsPreview and ns.SettingsPreview.activeSpec)
     if not db then f:Hide() return 0, 0 end
     local look = Chat.sampleLook
     local width, height = Chat.SampleWindowSize()
