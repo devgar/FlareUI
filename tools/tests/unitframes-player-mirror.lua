@@ -87,8 +87,18 @@ local functions = {
 }
 for name, callback in pairs(functions) do env[name] = callback end
 env.C_AddOns.DoesAddOnExist, env.C_AddOns.IsAddOnLoaded = function() return false end, function() return false end
+local castFormatter
+env.C_StringUtil = { CreateNumericRuleFormatter = function()
+    castFormatter = castFormatter or { SetBreakpoints = function(self, list) self.rules = list end }
+    return castFormatter
+end }
 env.C_DurationUtil = {
-    CreateDurationTextBinding = function() end,
+    CreateDurationTextBinding = function()
+        local b = {}
+        for _, m in ipairs({ "SetFontString", "SetZeroDurationText", "SetUpdateInterval", "Enable", "SetDuration" }) do b[m] = function() end end
+        function b:SetFormatter(fmt) self.formatter = fmt end
+        return b
+    end,
     CreateDuration = function()
         return { SetTimeFromStart = function(self, start, duration) self.start, self.duration = start, duration end }
     end,
@@ -152,7 +162,10 @@ local editMode = env.LibStub("FlareEditMode")
 editMode.SettingType = { Slider = 1, Checkbox = 2, Dropdown = 3, Expander = 4 }
 local settings, moves, callbacks = {}, {}, {}
 function editMode:AddFrame(frame, moved) moves[frame] = moved end
-function editMode:AddFrameSettings(frame, rows) settings[frame] = rows end
+function editMode:AddFrameSettings(frame, rows)
+    if type(rows) == "function" then rows = rows(frame) end -- builders, as the library builds them
+    settings[frame] = rows
+end
 function editMode:AddSelectionArea() end
 function editMode:GetActiveLayoutName() return "Modern" end
 function editMode:RegisterCallback(event, callback) callbacks[event] = callback end
@@ -168,6 +181,15 @@ targetDb.rangeCheck = false
 ns.db.profile.auras = {}
 ui:load("Modules/Auras.lua", ns)
 
+-- the party frames' Dispel Highlight, on the player and the target: the shared row, and the saved choice passed on
+local dispelDrawn = {}
+ns.PartyFrames = {
+    DispelParts = function(value) return value == "all", value == "bar,mine", "mine" end,
+    NewDispelHighlight = function(f) f.AuraHighlight = f.AuraHighlight or {} return f.AuraHighlight end,
+    DispelHighlight = function(f, value) dispelDrawn[f.fuiUnit] = value end,
+    DispelHighlightSetting = function(default, get, set) return { name = "Dispel Highlight", kind = 3, default = default, get = get, set = set } end,
+}
+targetDb.dispelHighlight = "bar,mine"
 UF:Init()
 local player, target = UF:GetUnitButton("player"), UF:GetUnitButton("target")
 assert(UF.initialized and moduleEvents.PLAYER_REGEN_ENABLED and not UF:GetUnitButton("focus"))
