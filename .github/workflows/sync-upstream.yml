@@ -35,6 +35,8 @@ jobs:
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
+      # gh picks the "upstream" remote of a fork by default: every release and issue goes to this repository
+      GH_REPO: ${{ github.repository }}
       SYNC_REPORT: ${{ github.workspace }}/../sync-report.md
     steps:
       - name: Check out plus
