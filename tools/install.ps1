@@ -28,6 +28,11 @@
 .PARAMETER SkipPlus
     Don't install FlareUIPlus.
 
+.PARAMETER BuildTo
+    Don't install: build FlareUI (this tree as it is, as a release packages it) and FlareUIDev into
+    <BuildTo>\FlareUI and <BuildTo>\FlareUIDev, check both and stop. No AddOns folder needed; it also runs
+    under pwsh on Linux (the sync-upstream workflow zips them).
+
 .EXAMPLE
     ./tools/install.ps1 -DryRun
 
@@ -40,7 +45,8 @@ param(
     [string]$PlusPath,
     [switch]$DryRun,
     [switch]$SkipDev,
-    [switch]$SkipPlus
+    [switch]$SkipPlus,
+    [string]$BuildTo
 )
 
 Set-StrictMode -Version 2
@@ -217,7 +223,8 @@ function Convert-DevText([string]$text, [bool]$isToc) {
     return $text
 }
 
-function Build-Dev([string]$stage) {
+# $dev: the FlareUIDev copy (renamed and rewritten); otherwise the files as they are, as FlareUI
+function Build-Dev([string]$stage, [bool]$dev = $true) {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
 
@@ -238,13 +245,13 @@ function Build-Dev([string]$stage) {
         $src = Join-Path $Repo $p
         if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { continue }              # deleted, not staged
 
-        $rel = if ($p -eq 'FlareUI.toc') { 'FlareUIDev.toc' } else { $p }
-        $dst = Join-Path $stage ($rel -replace '/', '\')
+        $rel = if ($dev -and $p -eq 'FlareUI.toc') { 'FlareUIDev.toc' } else { $p }
+        $dst = Join-Path $stage ($rel -replace '/', [IO.Path]::DirectorySeparatorChar)
         $dir = Split-Path $dst -Parent
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
 
         $ext = [IO.Path]::GetExtension($p).ToLowerInvariant()
-        if ($ext -eq '.lua' -or $ext -eq '.toc' -or $ext -eq '.xml') {
+        if ($dev -and ($ext -eq '.lua' -or $ext -eq '.toc' -or $ext -eq '.xml')) {
             $text = $Bytes.GetString([IO.File]::ReadAllBytes($src))
             $new = Convert-DevText $text ($ext -eq '.toc')
             if ($new -cne $text) { $changed++ }
@@ -301,6 +308,25 @@ os.exit(bad == 0 and 0 or 1)
 }
 
 # ---------------------------------------------------------------------------------------------- main
+
+if ($BuildTo) {
+    $luajit = Find-LuaJIT
+    if (-not $luajit) { throw 'LuaJIT not found (PATH or mise): the builds cannot be checked' }
+    New-Item -ItemType Directory -Path $BuildTo -Force | Out-Null
+    $BuildTo = (Resolve-Path -LiteralPath $BuildTo).Path
+    foreach ($name in 'FlareUI', 'FlareUIDev') {
+        $dev = $name -eq 'FlareUIDev'
+        Say ''
+        Say "$name, from $Repo ($((& git -C $Repo branch --show-current 2>$null)))"
+        $stage = Join-Path $BuildTo $name
+        Build-Dev $stage $dev
+        Test-Copy $stage "$name.toc" $dev $luajit
+    }
+    if ($Problems) { Bad "$Problems check(s) failed"; exit 1 }
+    Say ''
+    Say "Built in $BuildTo."
+    exit 0
+}
 
 if ($DryRun) { Say 'Dry run: nothing in AddOns will change.' }
 $found = Find-AddOns

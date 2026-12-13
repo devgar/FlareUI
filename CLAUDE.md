@@ -13,10 +13,22 @@ said no more features will be accepted, so the fork keeps our own changes. Upstr
   Bars on the Player frame. Update it by **merging** `main` and `pr/*`, never by rebasing: releases are
   tagged here. Never merge `plus` into `pr/*`.
 - Do not push to `malkkav/FlareUI`. Do not open issues or PRs upstream unless asked.
-- Do not create tags unless asked: upstream's `release.yml` fires on any tag.
+- Do not create tags unless asked. The sync workflow creates the `plus-<version>` pre-release tags itself;
+  upstream's `release.yml` (fires on any tag), `localization.yml` and `discord-changelog.yml` are disabled in
+  this fork's Actions settings (the files stay upstream's).
 - Do not touch `CHANGELOG.md` or the version in `FlareUI.toc`.
+- `plus` is the repository's default branch: scheduled workflows run from it.
 
 ## Syncing with upstream
+
+`.github/workflows/sync-upstream.yml` (on `plus`) does this every day at 05:17 UTC and from the Actions tab:
+`tools/sync-upstream.sh` updates the three branches and runs the tests, then the workflow pushes them in one
+atomic push, attaches `FlareUI-plus-*.zip` and `FlareUIDev-*.zip` (`tools/install.ps1 -BuildTo`) to the run and
+to a pre-release, and closes the issue below. If a conflict, a test or the push stops it, nothing is pushed and
+an issue "Upstream sync needs a hand" says what to do. Resolve it by hand (rerere is only local), push, and run
+the workflow again. A sync that changes `.github/workflows` needs the `SYNC_TOKEN` secret (see the workflow).
+
+By hand (or `bash tools/sync-upstream.sh` in Git Bash, which rebuilds the branches from origin and never pushes):
 
     git fetch --no-tags upstream
     git checkout main && git merge --ff-only upstream/main && git push origin main
@@ -38,7 +50,8 @@ said no more features will be accepted, so the fork keeps our own changes. Upstr
 ## Tests
 
 Needs a LuaJIT binary on PATH: `mise install` provides it per user from `mise.toml` (no system install), then
-run the loop inside `mise exec -- pwsh` or call `mise exec -- luajit`. Each file in `tools/tests/` prints a PASS
+run the loop inside `mise exec -- pwsh` or call `mise exec -- luajit`. `mise.toml` only exists on `plus`: on
+`pr/visibility-hooks` use `mise exec luajit@2.1.1744318430 -- luajit` (or `mise use -g` it once). Each file in `tools/tests/` prints a PASS
 line or exits non-zero:
 
     Get-ChildItem tools/tests/*.lua | Where-Object Name -ne 'perf-helpers.lua' |

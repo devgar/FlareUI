@@ -1,0 +1,154 @@
+# This fork only (devgar/FlareUI, lives on plus, the default branch): once a day, and by hand from the
+# Actions tab, brings malkkav/FlareUI's main into main, pr/visibility-hooks and plus as CLAUDE.md says
+# (tools/sync-upstream.sh), runs the tests on both branches and only then pushes the three at once.
+# Then it builds FlareUI (plus) and FlareUIDev, attaches the zips to the run and to a GitHub pre-release
+# tagged plus-<version>. If anything stops it, nothing is pushed and an issue says what to do by hand;
+# the next run that gets through closes it.
+#
+# Pushing a sync that changes .github/workflows needs a token with the "workflows" permission, which
+# GITHUB_TOKEN never has: add a fine-grained token (Contents and Workflows: read and write, this repo
+# only) as the SYNC_TOKEN secret. Without it, those syncs stop at the push and open the issue.
+name: Sync with upstream
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Run even if plus already holds upstream's main (rebuild and publish the pre-release)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # push the branches, create the pre-release
+  issues: write     # report a sync that needs a hand
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'devgar/FlareUI'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SYNC_REPORT: ${{ github.workspace }}/../sync-report.md
+    steps:
+      - name: Check out plus
+        uses: actions/checkout@v7
+        with:
+          ref: plus
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - name: Install LuaJIT
+        uses: leafo/gh-actions-lua@v13
+        with:
+          luaVersion: "luajit-2.1"
+
+      - name: Sync main, pr/visibility-hooks and plus (tests, no push)
+        id: sync
+        env:
+          FORCE: ${{ inputs.force || 'false' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash tools/sync-upstream.sh
+
+      - name: Build FlareUI and FlareUIDev
+        if: steps.sync.outputs.changed == 'true'
+        id: build
+        shell: bash
+        env:
+          VERSION: ${{ steps.sync.outputs.version }}
+        run: |
+          out="$RUNNER_TEMP/build"
+          pwsh -NoProfile -File tools/install.ps1 -BuildTo "$out"
+          sha=$(git rev-parse --short HEAD)
+          cd "$out"
+          zip -qr "FlareUI-plus-$VERSION-$sha.zip" FlareUI
+          zip -qr "FlareUIDev-$VERSION-$sha.zip" FlareUIDev
+          echo "dir=$out" >> "$GITHUB_OUTPUT"
+
+      - name: Push the three branches at once
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          OLD_PR: ${{ steps.sync.outputs.old_pr }}
+        run: |
+          if ! git push --atomic --force-with-lease="pr/visibility-hooks:$OLD_PR" origin \
+                main:main pr/visibility-hooks:pr/visibility-hooks plus:plus 2>push.err; then
+            cat push.err
+            {
+              echo "The sync passed its tests but the push was refused:"
+              echo
+              echo '```'
+              cat push.err
+              echo '```'
+              echo
+              if grep -q 'workflow' push.err; then
+                echo "Upstream changed a file in \`.github/workflows\`. GITHUB_TOKEN may not push that: add"
+                echo "the \`SYNC_TOKEN\` secret (see the top of sync-upstream.yml) and run the workflow again,"
+                echo "or sync by hand as CLAUDE.md says."
+              else
+                echo "A branch moved while the workflow ran. Run the workflow again."
+              fi
+            } > "$SYNC_REPORT"
+            exit 1
+          fi
+
+      - name: Upload the zips
+        if: steps.sync.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: flareui-plus-${{ steps.sync.outputs.version }}
+          path: ${{ steps.build.outputs.dir }}/*.zip
+          if-no-files-found: error
+
+      - name: Publish a pre-release
+        if: steps.sync.outputs.changed == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.sync.outputs.version }}
+          DIR: ${{ steps.build.outputs.dir }}
+        run: |
+          # plus-<version>, plus-<version>.2, ...: never a bare version tag like upstream's
+          tag="plus-$VERSION"; n=1
+          while git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; do
+            n=$((n + 1)); tag="plus-$VERSION.$n"
+          done
+          {
+            echo "FlareUI $VERSION from upstream, with this fork's additions (plus at $(git rev-parse --short HEAD))."
+            echo
+            echo "- \`FlareUI-plus-*.zip\`: replaces FlareUI (the CurseForge copy will overwrite it on its next update)."
+            echo "- \`FlareUIDev-*.zip\`: installs next to FlareUI; enable only one of the two."
+            echo
+            echo "Built and tested by the sync workflow; not tested in game."
+          } > notes.md
+          gh release create "$tag" "$DIR"/*.zip --prerelease --target "$(git rev-parse HEAD)" \
+            --title "FlareUI plus $VERSION" --notes-file notes.md
+          echo "Published $tag" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Close the sync issue
+        if: success() && steps.sync.outputs.changed == 'true'
+        shell: bash
+        run: |
+          for n in $(gh issue list --state open --search 'in:title "Upstream sync needs a hand"' --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "Synced in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          done
+
+      - name: Open or update the sync issue
+        if: failure()
+        shell: bash
+        run: |
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          { [[ -s "$SYNC_REPORT" ]] && cat "$SYNC_REPORT" || echo "The workflow failed before the sync could report why."
+            echo; echo "Run: $run"; } > issue.md
+          n=$(gh issue list --state open --search 'in:title "Upstream sync needs a hand"' --json number --jq '.[0].number // empty')
+          if [[ -n "$n" ]]; then
+            gh issue comment "$n" --body-file issue.md
+          else
+            gh issue create --title "Upstream sync needs a hand" --body-file issue.md
+          fi
