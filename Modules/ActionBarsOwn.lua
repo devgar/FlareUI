@@ -1490,17 +1490,54 @@ end
 -- the secure code as well: a full secure run for every mouseover macro on the bars, on each unit the mouse crosses. That
 -- snippet only sets the empty slot's mouse, which a macro followed by a macro in the same slot never changes: the button
 -- is drawn again without it (its header stands aside for the redraw) and without setting its key text again.
--- Over a crowd the same macro is drawn again many times a second. When it still casts the same spell (Shared.lua,
--- ns.MacroRedraw), the first redraw goes at once and those within REDRAW_GAP of it make one more at its end, so the
--- button always ends drawn as the slot is. Its usable and range tints have their own events meanwhile.
+-- Over a crowd the same macro is drawn again many times a second (ns.MacroRedraw: the slot still holds that macro).
+-- The first redraw after a quiet spell goes in full at once. Those after it only draw what can change between two
+-- units (OB.LightRedraw: the icon, the count and the cooldown); usable and range tints have their own events. One
+-- full redraw follows when the mouse rests for REDRAW_GAP, and at most every REDRAW_MAX while it keeps sweeping, so a
+-- macro that switches spells also gets its glow, flyout and border, and the button always ends drawn as the slot is.
 OB.NO_HEADER = { SetFrameRef = function() end, Execute = function() end }
-OB.REDRAW_GAP = 0.25
+OB.REDRAW_GAP, OB.REDRAW_MAX = 0.25, 1
+-- The same icon as the last light redraw: the macro still casts that spell, so its count and cooldown stand too
+-- (a full redraw forgets the icon, so the first light one after it always draws).
+function OB.LightRedraw(button, slot)
+    OB.lastLight = GetTime()
+    local icon, texture = button.icon, GetActionTexture(slot)
+    local readable = canaccessvalue(texture)
+    if readable and texture ~= nil and texture == button.flareLightTexture then return end
+    button.flareLightTexture = readable and texture or nil
+    if icon and (texture or not readable) then icon:SetTexture(texture) end
+    if button.Count and button.GetDisplayCount then
+        local ok, count = pcall(button.GetDisplayCount, button)
+        if ok then button.Count:SetText(count) end
+    end
+    if button.UpdateAlpha then button:UpdateAlpha() end   -- (LibActionButton's cooldown update)
+    if ns.ActionBars and ns.ActionBars.OnUpdateCooldown then ns.ActionBars.OnUpdateCooldown(button) end
+end
 function OB.WatchSlot(button)
     local redraw = button.OnActionBarSlotChanged
     if not redraw then return end
+    local function full(self)
+        self.flareLightTexture = nil
+        local header = self.header
+        self.header, self.flareSameMacro = OB.NO_HEADER, true
+        local ok, err = pcall(redraw, self)
+        self.header, self.flareSameMacro = header, nil
+        if not ok then geterrorhandler()(err) end
+    end
     local function later()
-        button.flareRedrawQueued, button.flareRedrawAt = nil, nil
-        button:OnActionBarSlotChanged()
+        button.flareRedrawQueued = nil
+        local start, last = button.flareStormStart, button.flareStormLast
+        if not start then return end
+        local now = GetTime()
+        local due = math.min(last + OB.REDRAW_GAP, start + OB.REDRAW_MAX)
+        if now < due then
+            button.flareRedrawQueued = true
+            C_Timer.After(due - now, later)
+            return
+        end
+        -- resting: the sweep is over; still sweeping: the next full redraw at most REDRAW_MAX from now
+        button.flareStormStart = now < last + OB.REDRAW_GAP and now or nil
+        full(button)
     end
     button.OnActionBarSlotChanged = function(self)
         local slot = self._state_type == "action" and self._state_action or nil
@@ -1508,25 +1545,80 @@ function OB.WatchSlot(button)
         if not canaccessvalue(kind) then kind = nil end
         local same = kind == "macro" and self.flareMacroSlot == slot
         self.flareMacroSlot = kind == "macro" and slot or nil
-        if not same then return redraw(self) end
-        if ns.MacroRedraw(slot) then
-            local now, at = GetTime(), self.flareRedrawAt
-            if at and now < at then
-                if not self.flareRedrawQueued then
-                    self.flareRedrawQueued = true
-                    C_Timer.After(at - now, later)
+        if not same then
+            self.flareStormStart = nil
+            return redraw(self)
+        end
+        if not ns.MacroRedraw(slot) then
+            self.flareStormStart = nil
+            return full(self)
+        end
+        local now, start = GetTime(), self.flareStormStart
+        if not start or now - self.flareStormLast > OB.REDRAW_GAP then
+            self.flareStormStart, self.flareStormLast = now, now
+            return full(self)
+        end
+        self.flareStormLast = now
+        OB.LightRedraw(self, slot)
+        if not self.flareRedrawQueued then
+            self.flareRedrawQueued = true
+            C_Timer.After(OB.REDRAW_GAP, later)
+        end
+    end
+end
+-- LibActionButton's own events, for FlareUI's bars (a newer copy of the library from another addon sets its
+-- handler again, and the bars work as before, without these):
+-- * ACTIONBAR_SLOT_CHANGED: it walks every button it made to find the slot's. Over a crowd mouseover macros send
+--   hundreds a second; its index of buttons by action (buttonsByAction) gives the same buttons at once.
+-- * ACTIONBAR_UPDATE_COOLDOWN: the game sends it as a mouseover macro changes spells too, and each one reads every
+--   button's cooldown. While the mouse sweeps (a light redraw within REDRAW_GAP), at most one pass each
+--   COOLDOWN_GAP, and one more after the last. The macro's own button has its cooldown from the light redraw.
+OB.COOLDOWN_GAP = 0.1
+function OB.Sweeping()
+    return OB.lastLight ~= nil and GetTime() - OB.lastLight < OB.REDRAW_GAP
+end
+function OB.SlotButtons(lib, slot)
+    local byAction = lib.buttonsByAction
+    local list = byAction and byAction[slot]
+    if not list then return nil end
+    local found = {}
+    for button in pairs(list) do
+        if button._state_type == "action" and tonumber(button._state_action) == slot then found[#found + 1] = button end
+    end
+    return found
+end
+function OB.WrapLibraryEvents(lib)
+    local frame = lib and lib.eventFrame
+    local original = frame and frame:GetScript("OnEvent")
+    if not original or frame.flareWrapped == original then return end
+    local function flushCooldown()
+        OB.cooldownQueued = nil
+        OB.cooldownAt = GetTime() + OB.COOLDOWN_GAP
+        original(frame, "ACTIONBAR_UPDATE_COOLDOWN")
+    end
+    local function handler(self, event, arg1, ...)
+        if event == "ACTIONBAR_SLOT_CHANGED" and lib.buttonsByAction and canaccessvalue(arg1)
+            and type(arg1) == "number" and arg1 > 0 then
+            for _, button in ipairs(OB.SlotButtons(lib, arg1) or {}) do button:OnActionBarSlotChanged() end
+            return
+        end
+        if event == "ACTIONBAR_UPDATE_COOLDOWN" and OB.Sweeping() then
+            local now = GetTime()
+            if OB.cooldownAt and now < OB.cooldownAt then
+                if not OB.cooldownQueued then
+                    OB.cooldownQueued = true
+                    C_Timer.After(OB.cooldownAt - now, flushCooldown)
                 end
                 return
             end
-            self.flareRedrawAt = now + OB.REDRAW_GAP
+            OB.cooldownAt = now + OB.COOLDOWN_GAP
         end
-        local header = self.header
-        self.header, self.flareSameMacro = OB.NO_HEADER, true
-        local ok, err = pcall(redraw, self)
-        self.header, self.flareSameMacro = header, nil
-        if not ok then geterrorhandler()(err) end
+        return original(self, event, arg1, ...)
     end
+    frame:SetScript("OnEvent", handler)
+    frame.flareWrapped = handler
 end
+
 -- one pass a frame, however many slots changed in it
 function OB.QueueMouse()
     if OB.mouseQueued then return end
@@ -1579,6 +1671,7 @@ function OB.Build()
         return false
     end
     OB.tried = true
+    OB.WrapLibraryEvents(LAB)
     for _, def in ipairs(OB.BARS) do
         local holder = MakeBar(def)
         holder:Hide()   -- (until a layout is known: Activate)

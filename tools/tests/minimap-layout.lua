@@ -237,6 +237,8 @@ env.C_AddOns.GetAddOnMetadata = function(name) return name end
     end
     ui:load("Modules/Minimap.lua", ns)
     local minimap = ns.Minimap
+    -- (what an addon placing its button at its own ADDON_LOADED, or in a login callback, reads)
+    case.shapeBeforeInit = env.GetMinimapShape()
     assert(not minimap:SetMapFaded(true))
     minimap:Init()
     case:loadAddon("Blizzard_TimeManager")
@@ -559,6 +561,61 @@ surface:RunScript("OnMouseUp", "MiddleButton")
 assert(not menu:IsShown() and #ui.errors == 1)
 ui.combat = false
 
+-- the shape is known before Init: addons place their own buttons before FlareUI's PLAYER_LOGIN
+assert(square.shapeBeforeInit == "SQUARE", "square map: SQUARE before Init")
+
+-- an addon's own button (not LibDBIcon) that redraws itself on the round path, at load and on its drop
+do
+    local own = env.CreateFrame("Button", "LFGForeverMinimapButton", map)
+    own:SetSize(31, 31)
+    own:SetScript("OnClick", noop)
+    local function Place(angle)
+        local r = math.rad(angle)
+        own:ClearAllPoints()
+        own:SetPoint("CENTER", map, "CENTER", math.cos(r) * 126.5, math.sin(r) * 126.5)
+    end
+    local saved = 200
+    own:SetScript("OnDragStart", function(self) self:SetScript("OnUpdate", function() Place(135) end) end)
+    own:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil); saved = 135; Place(saved) end)
+    Place(saved)
+    minimap.AdoptOwnButtons()
+    local _, _, _, x, y = own:GetPoint(1)
+    assert(y < -100, "adopted into the packed row along the bottom")
+    own:RunScript("OnDragStart")
+    own:RunScript("OnUpdate", 0.1)
+    own:RunScript("OnDragStop")
+    assert(math.abs(db.buttonSpots.LFGForeverMinimapButton - 135) < 0.01, "the drop's angle is saved, not the row's spot")
+    local _, _, _, dropX, dropY = own:GetPoint(1)
+    Place(saved)   -- its own placing after a reload
+    local _, _, _, x2, y2 = own:GetPoint(1)
+    assert(x2 == dropX and y2 == dropY, "back on its square spot after a reload")
+    assert(math.abs(x2 - math.cos(math.rad(135)) * 126.5) > 1, "not on the round path")
+    db.buttonSpots.LFGForeverMinimapButton = nil
+    own:Hide()
+end
+-- Whisper Messenger's button is adopted too (rudy.txt 12-14)
+do
+    local whisper = env.CreateFrame("Button", "WhisperMessengerMinimapIcon", map)
+    whisper:SetSize(31, 31)
+    whisper:SetScript("OnClick", noop)
+    whisper:SetPoint("CENTER", map, "CENTER", 0, 126.5)
+    minimap.AdoptOwnButtons()
+    local _, _, _, _, y = whisper:GetPoint(1)
+    assert(y < -100, "Whisper Messenger's button: in the packed row")
+    whisper:Hide()
+end
+-- Wardrobe Forever's button is adopted too (rudy.txt 12-14)
+do
+    local wardrobe = env.CreateFrame("Button", "WardrobeMinimapButton", map)
+    wardrobe:SetSize(31, 31)
+    wardrobe:SetScript("OnClick", noop)
+    wardrobe:SetPoint("CENTER", map, "CENTER", math.cos(math.rad(200)) * 76, math.sin(math.rad(200)) * 76)
+    minimap.AdoptOwnButtons()
+    local _, _, _, _, y = wardrobe:GetPoint(1)
+    assert(y < -100, "Wardrobe Forever's button: in the packed row")
+    wardrobe:Hide()
+end
+
 local flare = assert(minimap.flareButton)
 flare:Click()
 assert(square.settingsClicks == 1)
@@ -656,6 +713,7 @@ local round = setup("round", true)
 local roundMap, roundMinimap = round.map, round.minimap
 assert(not roundMinimap.IsSquare() and not roundMinimap.Frame and roundMap:GetWidth() == 200)
 assert(round.ui.env.GetCVarBool("rotateMinimap") and round.ui.env.GetMinimapShape() == "ROUND")
+assert(round.shapeBeforeInit == "ROUND", "round map: the earlier answer stands before Init too")
 assert(round:barText("20/22") and not round:barText("1|A:coin-gold:") and not round:barText("15%"))
 roundMap:SetMaskTexture("Player round mask")
 roundMinimap:SetMapFaded(true)

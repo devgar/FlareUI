@@ -88,7 +88,7 @@ end
 --   double: both the whole width, the second below the first, as Blizzard stacks its two bars
 --------------------------------------------------
 local FLARE_NAME    = "FlareUI_XPBar"
-local FLARE_LABEL   = "FlareUI XP Bar"
+local FLARE_LABEL   = "FlareUI " .. L["XP Bar"]
 local FLARE_INSET   = 4                        -- the fill starts this far in, inside the border's line
 local FLARE_DEFAULT = { point = "TOP", x = 0, y = -1 }
 -- Blizzard's rested XP pip (10 x 14)
@@ -507,9 +507,13 @@ local function CreateSection(parent)
     for i = 1, BUBBLES - 1 do
         local dark = section:CreateTexture(nil, "OVERLAY", nil, 1)
         dark:SetColorTexture(0, 0, 0, BUBBLE_DARK)
+        dark:SetSnapToPixelGrid(false)
+        dark:SetTexelSnappingBias(0)
         dark:Hide()
         local light = section:CreateTexture(nil, "OVERLAY", nil, 1)
         light:SetColorTexture(1, 1, 1, BUBBLE_LIGHT)
+        light:SetSnapToPixelGrid(false)
+        light:SetTexelSnappingBias(0)
         light:Hide()
         section.Bubbles[i] = { dark, light }
     end
@@ -525,8 +529,7 @@ local function BubbleCount(value)
     return 0
 end
 
--- The dividers on whole screen pixels, one pixel each side of every bubble's edge; laid out again only
--- when the width, the UI scale or the count changes
+-- Snap each boundary in screen space: the section's left edge can be between pixels.
 local function LayoutBubbles(section, width)
     local db = GetDb()
     local count = BubbleCount(db and db.bubbles)
@@ -534,15 +537,17 @@ local function LayoutBubbles(section, width)
     local spec = section:GetParent().fuiSample and ns.SettingsPreview and ns.SettingsPreview.activeSpec
     if spec and spec.key == "ab.xpBubbles" and spec.value ~= nil then count = BubbleCount(spec.value) end
     local px = ns.PixelSize(section)
-    local key = count > 0 and (count .. ":" .. width .. ":" .. px) or "off"
+    local left = (section:GetLeft() or 0) / px
+    local phase = left - math.floor(left)
+    local key = count > 0 and (count .. ":" .. width .. ":" .. px .. ":" .. phase) or "off"
     if section.ftBubbles == key then return end
     section.ftBubbles = key
-    local total = math.floor(width / px + 0.5)
+    local total = width / px
     for i, pair in ipairs(section.Bubbles) do
         local dark, light = pair[1], pair[2]
         local on = i < count
         if on then
-            local x = math.floor(total * i / count + 0.5) * px
+            local x = (math.floor(phase + total * i / count + 0.5) - phase) * px
             dark:ClearAllPoints()
             dark:SetPoint("TOPLEFT", section, "TOPLEFT", x - px, 0)
             dark:SetPoint("BOTTOMLEFT", section, "BOTTOMLEFT", x - px, 0)
@@ -557,6 +562,57 @@ local function LayoutBubbles(section, width)
     end
 end
 
+-- Quest previews take priority over the rested bonus. The highlight stays at actual XP.
+local function DrawRested(section, info, width, fraction)
+    if section.RestBand then
+        section.RestBand:Hide()
+        section.XPEdge:Hide()
+    end
+    if not info.rested or info.rested <= 0 or info.max <= 0 then
+        section.Rested:Hide()
+        return
+    end
+
+    local style = GetDb().restStyle
+    local spec = section:GetParent().fuiSample and ns.SettingsPreview and ns.SettingsPreview.activeSpec
+    if spec and spec.key == "ab.xpRestStyle" and spec.value then style = spec.value end
+    local start = (info.value + (info.quest or 0) + (info.questOpen or 0)) / info.max
+    local finish = math.min(1, start + info.rested / info.max)
+    local r, g, b = COLOR_REST_BONUS[1], COLOR_REST_BONUS[2], COLOR_REST_BONUS[3]
+    if style ~= "stripes" then
+        section.Rested:SetWidth(math.max(1, finish * width))
+        section.Rested:SetVertexColor(r, g, b, REST_ALPHA + 0.15)
+        section.Rested:Show()
+        return
+    end
+
+    section.Rested:Hide()
+    if not section.RestBand then
+        section.RestBand = section:CreateTexture(nil, "BORDER", nil, -1)
+        section.RestBand:SetTexture(LSM:Fetch("statusbar", "FlareUI Shield"), "REPEAT", "REPEAT")
+        section.XPEdge = section:CreateTexture(nil, "OVERLAY", nil, 2)
+        section.XPEdge:SetColorTexture(0.75, 0.94, 1, 1)
+    end
+    local px = ns.PixelSize(section)
+    local height = section:GetHeight()
+    local edge = section.XPEdge
+    edge:ClearAllPoints()
+    edge:SetPoint("RIGHT", section, "LEFT", fraction * width, 0)
+    edge:SetSize(2 * px, height)
+    edge:SetShown(fraction * width >= 2 * px)
+
+    -- Tile the 256 x 32 shield texture at a constant density as the bonus shrinks.
+    local band = section.RestBand
+    band:SetShown(finish > start)
+    if finish <= start then return end
+    local span = (finish - start) * width
+    band:ClearAllPoints()
+    band:SetPoint("BOTTOMLEFT", section, "BOTTOMLEFT", start * width, 0)
+    band:SetTexCoord(0, span / (256 * px), 0, height / (32 * px))
+    band:SetVertexColor(r, g, b, 0.85)
+    band:SetSize(span, height)
+end
+
 local function FillSection(section, info, width)
     if not info then section:Hide() return end
     local fraction = info.max > 0 and info.value / info.max or 0
@@ -568,15 +624,7 @@ local function FillSection(section, info, width)
     if smooth and forward and section:IsShown() then section:SetValue(fraction, smooth) else section:SetValue(fraction) end
     local r, g, b = info.color[1], info.color[2], info.color[3]
     section:SetStatusBarColor(r, g, b, 1)
-    -- rested reaches past the quest XP, or the quest layers would hide it
-    if info.rested and info.rested > 0 then
-        local reach = math.min(1, (info.value + (info.quest or 0) + (info.questOpen or 0) + info.rested) / info.max)
-        section.Rested:SetWidth(math.max(1, reach * width))
-        section.Rested:SetVertexColor(COLOR_REST_BONUS[1], COLOR_REST_BONUS[2], COLOR_REST_BONUS[3], REST_ALPHA + 0.15)
-        section.Rested:Show()
-    else
-        section.Rested:Hide()
-    end
+    DrawRested(section, info, width, fraction)
     if info.quest and info.quest > 0 then
         local reach = math.min(1, (info.value + info.quest) / info.max)
         section.Quest:SetWidth(math.max(1, reach * width))

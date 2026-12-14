@@ -74,12 +74,16 @@ end
 -- BUTTONS: Pick Your Colours, Button Text, Button Effects, Button Scale (Blizzard's bars), Skin Action Bars | Button Backdrop Art
 S:Row{ key = "ab.statusPick", section = "ab.buttonAppearance", kind = "button", lead = true, buttonText = L["Pick Your Colours"],
     apply = function() if ns.ColorPicker then ns.ColorPicker.Open("ab") end end }
--- Keybind and Macro Name: on by default, saved inverted as the hide values; Spell Rank (off): ActionBars.PaintRank
-Row(Toggles({ { "keybind", "hideHotkeys", true }, { "macro", "hideMacroText", true }, { "rank", "showSpellRank" } }),
+-- Keybind and Macro Name: on by default, saved inverted as the hide values; Spell Rank (off): ActionBars.PaintRank.
+-- Clean Keybinds (on): the short key names, ActionBars.lua UpdateHotkeyText; does nothing without Keybind
+Row(Toggles({ { "keybind", "hideHotkeys", true }, { "clean", "cleanHotkeys" }, { "macro", "hideMacroText", true },
+              { "rank", "showSpellRank" } }),
     { key = "ab.buttonTextShow", section = "ab.buttonAppearance",
       apply = function()
           Refresh()
           if ns.ActionBars and ns.ActionBars.PaintRankAll then ns.ActionBars.PaintRankAll() end
+          -- (the Cooldown Manager's Show Keybinds follow Clean Keybinds)
+          if ns.CooldownManager and ns.CooldownManager.Refresh then ns.CooldownManager:Refresh() end
       end })
 -- Casting Animations: FlareUI's own bars only (OB.ApplyButtonOptions)
 Row(Toggles({ { "procGlow", "procGlow" }, { "activeHighlight", "activeHighlight" }, { "equippedBorder", "equippedBorder" },
@@ -213,6 +217,12 @@ S:Row{ key = "ab.xpText", tab = "xp", kind = "dropdown", disabled = XPOff,
     get = function() return ns.XPBar and ns.XPBar.TextValue() or "hover,value,max" end,
     set = function(v) if ns.XPBar then ns.XPBar.SetTextValue(v) end end,
     resetValue = function() return "hover,value,max" end,
+    apply = XPRefresh }
+S:Row{ key = "ab.xpRestStyle", tab = "xp", kind = "choice", disabled = XPOff,
+    choices = { "original", "stripes" },
+    get = function() return S:GetPath("actionbars.xpbar.restStyle") == "stripes" and "stripes" or "original" end,
+    set = function(v) S:SetPath("actionbars.xpbar.restStyle", v) end,
+    resetValue = function() return "original" end,
     apply = XPRefresh }
 -- Separators (saved as bubbles): Off, 10 or 20; the old switch saved true for 20, so true still reads as 20
 S:Row{ key = "ab.xpBubbles", tab = "xp", kind = "choice", choices = { "off", "10", "20" }, disabled = XPOff,

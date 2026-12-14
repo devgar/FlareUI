@@ -216,11 +216,11 @@ ns.Copy = {
             tip = L["Edit Mode's `Icon Size` still scales each bar on top of this."],
         },
         ["ab.buttonTextShow"] = {
-            choices = { L["None"], L["Keybind"], L["Macro Name"], L["Spell Rank"] },
-            desc = L["The text on your buttons:\n* Keybind: the key in short form, like SM4 for Shift + Mouse Button 4\n* Macro Name: a macro's name\n* Spell Rank: the rank of a spell below your best rank"],
+            choices = { L["None"], L["Keybind"], L["Clean Keybinds"], L["Macro Name"], L["Spell Rank"] },
+            desc = L["The text on your buttons:\n* Keybind: the key bound to the button\n* Clean Keybinds: short keys, like SM4 for Shift + Mouse Button 4. Untick it to keep the game's text or another addon's\n* Macro Name: a macro's name\n* Spell Rank: the rank of a spell below your best rank"],
             label = L["Button Text"],
             section = "ab.buttonAppearance",
-            tags = { "show keybind text", "clean keybind text", "short keys", "hotkeys", "show macro text", "macro names", "show spell rank", "rank number", "low rank", "old rank" },
+            tags = { "show keybind text", "clean keybind text", "clean keybinds", "short keys", "keybind addon", "hotkeys", "show macro text", "macro names", "show spell rank", "rank number", "low rank", "old rank" },
             tip = L["Your best ranks show no number, so a lower rank you placed on purpose stands out."],
         },
         ["ab.collapsibleBags"] = {
@@ -413,6 +413,13 @@ ns.Copy = {
             label = L["Quest XP"],
             section = "ab.xpContent",
             tip = L["The total also shows in the bar's text."],
+        },
+        ["ab.xpRestStyle"] = {
+            choices = { L["Original Fill"], L["Stripes + Highlight"] },
+            desc = L["Stripes show the rested bonus. A bright line marks your current XP."],
+            label = L["Rested XP Style"],
+            section = "ab.xpContent",
+            tags = { "rested xp", "rest bonus", "stripes", "rested bar look" },
         },
         ["ab.xpText"] = {
             choices = { L["Always"], L["Mouseover"], L["Percent"], L["Value"], L["Max"], L["Remaining"] },
@@ -2660,6 +2667,14 @@ ns.Copy = {
             section = "qt.frame",
             tags = { "colour scheme", "color scheme", "colours", "colors", "bronze", "quest title colour", "palette" },
             tip = L["Blizzard frame style always uses Blizzard's colours."],
+        },
+        ["qt.completeSound"] = {
+            choices = { L["Off"], L["Whisper"], L["Map Ping"], L["Toast"], L["Invite"], L["Ready Check"], L["Boss Emote"], L["Alarm"], L["Raid Warning"] },
+            desc = L["Plays a sound once when a quest in your log is ready to turn in. Picking one plays it."],
+            label = L["Quest Complete Sound"],
+            section = "qt.quests",
+            tags = { "quest sound", "complete sound", "quest complete", "ready to turn in", "alert sound", "notification" },
+            tip = L["A quest that is already done when you accept it makes no sound."],
         },
         ["qt.completedLast"] = {
             desc = L["Moves quests ready to turn in to the bottom."],
