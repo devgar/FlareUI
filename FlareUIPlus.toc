@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: FlareUI Plus
-## Notes: Extras for FlareUI: a stand-alone target portrait with combo points.
+## Notes: Extras for FlareUI: a stand-alone target portrait with combo points, and a range bar under the target frame.
 ## Version: 0.1.0
 ## Category: User Interface
 ## SavedVariables: FlareUIPlusDB
@@ -8,3 +8,5 @@
 
 Core.lua
 Modules\TargetPortrait.lua
+Modules\RangeLogic.lua
+Modules\RangeBar.lua

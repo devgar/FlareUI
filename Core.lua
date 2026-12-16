@@ -23,6 +23,21 @@ local DEFAULTS = {
         flip = false,      -- the picture turned the other way round
         positions = {},    -- Edit Mode layout name -> { point, x, y }
     },
+    rangeBar = {
+        enabled = true,
+        anchor = "target", -- under FlareUI's target frame when there is one; "free": where you drag it
+        locked = true,
+        gap = 2,           -- space below the target frame, in pixels
+        width = 200,       -- when not under the target frame
+        height = 8,
+        position = { point = "CENTER", x = 0, y = -190 },
+        lead = 1.5,        -- seconds: warn early when the target would leave the zone this soon (0: off)
+        hold = 0.25,       -- seconds a new state must last before it shows
+        sound = false,
+        flash = true,
+        classes = {},      -- class -> { preset = name, zones = {...} }; no zones here: Fill would refill a removed one
+        presets = {},      -- class -> { name -> zones }, saved with /frz save
+    },
 }
 
 local function Fill(saved, defaults)
