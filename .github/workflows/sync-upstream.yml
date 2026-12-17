@@ -1,9 +1,10 @@
 # This fork only (devgar/FlareUI, lives on plus, the default branch): once a day, and by hand from the
 # Actions tab, brings malkkav/FlareUI's main into main, pr/visibility-hooks and plus as CLAUDE.md says
 # (tools/sync-upstream.sh), runs the tests on both branches and only then pushes the three at once.
-# Then it builds FlareUI (plus) and FlareUIDev, attaches the zips to the run and to a GitHub pre-release
-# tagged plus-<version>. If anything stops it, nothing is pushed and an issue says what to do by hand;
-# the next run that gets through closes it.
+# Then it builds FlareUI (plus), FlareUIDev and FlareUIPlus, attaches the zips to the run and to a GitHub
+# pre-release tagged plus-<version>. A push to plus that changes FlareUIPlus/ runs it too (as "force"), so
+# FlareUIPlus gets a release (plus-<version>.2, ...) without waiting for upstream. If anything stops it,
+# nothing is pushed and an issue says what to do by hand; the next run that gets through closes it.
 #
 # Pushing a sync that changes .github/workflows needs a token with the "workflows" permission, which
 # GITHUB_TOKEN never has: add a fine-grained token (Contents and Workflows: read and write, this repo
@@ -13,6 +14,9 @@ name: Sync with upstream
 on:
   schedule:
     - cron: "17 5 * * *"
+  push:
+    branches: [plus]
+    paths: ["FlareUIPlus/**"]
   workflow_dispatch:
     inputs:
       force:
@@ -54,13 +58,13 @@ jobs:
       - name: Sync main, pr/visibility-hooks and plus (tests, no push)
         id: sync
         env:
-          FORCE: ${{ inputs.force || 'false' }}
+          FORCE: ${{ github.event_name == 'push' || inputs.force || 'false' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           bash tools/sync-upstream.sh
 
-      - name: Build FlareUI and FlareUIDev
+      - name: Build FlareUI, FlareUIDev and FlareUIPlus
         if: steps.sync.outputs.changed == 'true'
         id: build
         shell: bash
@@ -73,6 +77,9 @@ jobs:
           cd "$out"
           zip -qr "FlareUI-plus-$VERSION-$sha.zip" FlareUI
           zip -qr "FlareUIDev-$VERSION-$sha.zip" FlareUIDev
+          plus=$(sed -n 's/^## Version: *//p' FlareUIPlus/FlareUIPlus.toc | tr -d '\r' | head -n 1)
+          zip -qr "FlareUIPlus-$plus-$sha.zip" FlareUIPlus
+          echo "plus_version=$plus" >> "$GITHUB_OUTPUT"
           echo "dir=$out" >> "$GITHUB_OUTPUT"
 
       - name: Push the three branches at once
@@ -115,6 +122,7 @@ jobs:
         env:
           VERSION: ${{ steps.sync.outputs.version }}
           DIR: ${{ steps.build.outputs.dir }}
+          PLUS_VERSION: ${{ steps.build.outputs.plus_version }}
         run: |
           # plus-<version>, plus-<version>.2, ...: never a bare version tag like upstream's
           tag="plus-$VERSION"; n=1
@@ -126,6 +134,7 @@ jobs:
             echo
             echo "- \`FlareUI-plus-*.zip\`: replaces FlareUI (the CurseForge copy will overwrite it on its next update)."
             echo "- \`FlareUIDev-*.zip\`: installs next to FlareUI; enable only one of the two."
+            echo "- \`FlareUIPlus-*.zip\`: FlareUIPlus $PLUS_VERSION (range bar, target portrait), needs FlareUI or FlareUIDev."
             echo
             echo "Built and tested by the sync workflow; not tested in game."
           } > notes.md

@@ -10,8 +10,9 @@ said no more features will be accepted, so the fork keeps our own changes. Upstr
 - `pr/visibility-hooks`: `main` + the extension points (what would be proposed upstream). Rebase it on
   `main`; rewriting is fine here (`git push --force-with-lease`).
 - `plus`: `main` + a merge of `pr/visibility-hooks` + Linked Group (`Modules/VisibilityLink.lua`) + Mirror
-  Bars on the Player frame. Update it by **merging** `main` and `pr/*`, never by rebasing: releases are
-  tagged here. Never merge `plus` into `pr/*`.
+  Bars on the Player frame + the companion addon `FlareUIPlus/` (its own folder, with its own history; see
+  below). Update it by **merging** `main` and `pr/*`, never by rebasing: releases are tagged here. Never merge
+  `plus` into `pr/*`.
 - Do not push to `malkkav/FlareUI`. Do not open issues or PRs upstream unless asked.
 - Do not create tags unless asked. The sync workflow creates the `plus-<version>` pre-release tags itself;
   upstream's `release.yml` (fires on any tag), `localization.yml` and `discord-changelog.yml` are disabled in
@@ -23,8 +24,9 @@ said no more features will be accepted, so the fork keeps our own changes. Upstr
 
 `.github/workflows/sync-upstream.yml` (on `plus`) does this every day at 05:17 UTC and from the Actions tab:
 `tools/sync-upstream.sh` updates the three branches and runs the tests, then the workflow pushes them in one
-atomic push, attaches `FlareUI-plus-*.zip` and `FlareUIDev-*.zip` (`tools/install.ps1 -BuildTo`) to the run and
-to a pre-release, and closes the issue below. If a conflict, a test or the push stops it, nothing is pushed and
+atomic push, attaches `FlareUI-plus-*.zip`, `FlareUIDev-*.zip` and `FlareUIPlus-*.zip` (`tools/install.ps1
+-BuildTo`) to the run and to a pre-release, and closes the issue below. A push to `plus` that changes
+`FlareUIPlus/` runs it too, so FlareUIPlus gets a pre-release (`plus-<version>.2`, ...) on its own. If a conflict, a test or the push stops it, nothing is pushed and
 an issue "Upstream sync needs a hand" says what to do. Resolve it by hand (rerere is only local), push, and run
 the workflow again. A sync that changes `.github/workflows` needs the `SYNC_TOKEN` secret (see the workflow).
 
@@ -57,7 +59,21 @@ line or exits non-zero:
     Get-ChildItem tools/tests/*.lua | Where-Object Name -ne 'perf-helpers.lua' |
         ForEach-Object { luajit $_.FullName; if ($LASTEXITCODE) { "FAILED: $($_.Name)" } }
 
+On `plus`, FlareUIPlus's tests run from its folder too (the sync script runs them):
+
+    Push-Location FlareUIPlus; Get-ChildItem tests/*.lua |
+        ForEach-Object { luajit $_.FullName; if ($LASTEXITCODE) { "FAILED: $($_.Name)" } }; Pop-Location
+
 All of them must pass on `pr/visibility-hooks` and on `plus` before anything is pushed.
+
+## FlareUIPlus (companion addon, `plus` only)
+
+`FlareUIPlus/` is a separate addon (`AddOns\FlareUIPlus`: range bar, target portrait) that uses FlareUI's
+public API (`API.md`). It was added with `git subtree add`, so its history is in `plus`; the old local clone
+is only an archive now. It never goes to `main` or `pr/*`, and the FlareUI and FlareUIDev builds leave it out.
+Its version is in `FlareUIPlus/FlareUIPlus.toc` (ours, change it when releasing it). Its rules: no taint (never
+assign a game global such as `SlashCmdList`), respect secret values and combat restrictions, tests in
+`FlareUIPlus/tests/`.
 
 ## A test copy that lives next to the original
 
@@ -78,8 +94,8 @@ Installs from this clone into the game's AddOns folder:
 2. Build the `FlareUIDev` copy from the working tree with the same rules as `build-flareui-dev.sh` (a
    PowerShell port) and mirror it into `AddOns\FlareUIDev` (`robocopy /MIR`). It copies and transforms, so it
    cannot be a junction. Never touch `AddOns\FlareUI`.
-3. Do the same for `FlareUIPlus` from its own clone (`-PlusPath`): robocopy without `.git`, `tests`, `dist`
-   and `build.sh`.
+3. Do the same for `FlareUIPlus` from `FlareUIPlus/` in this clone (or `-PlusPath`): without `tests`, `dist`,
+   `build.sh` and dotfiles.
 4. Support `-DryRun`. Be idempotent. Say what it did. Warn if it can tell that the game is running.
 5. Verify the result: the TOC exists, no `AddOns\FlareUI\` path is left in the `FlareUIDev` copy, and every
    Lua file in it parses (`luajit -bl`).

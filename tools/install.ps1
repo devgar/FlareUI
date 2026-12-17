@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Installs FlareUIDev (built from this clone) and FlareUIPlus (from its own clone) into the game's AddOns
-    folder.
+    Installs FlareUIDev (built from this clone) and FlareUIPlus (the FlareUIPlus folder of this clone) into
+    the game's AddOns folder.
 
 .DESCRIPTION
     FlareUIDev is a renamed copy of this working tree that can sit next to the CurseForge-managed FlareUI:
@@ -17,7 +17,8 @@
     The AddOns folder. Overrides the remembered folder and the search.
 
 .PARAMETER PlusPath
-    The FlareUIPlus clone. Default: a FlareUIPlus folder next to this clone, skipped if there is none.
+    The FlareUIPlus addon folder. Default: FlareUIPlus\ in this clone (plus), else a FlareUIPlus clone next to
+    this one; skipped if there is neither. Its tests, build.sh, dist and dotfiles are left out.
 
 .PARAMETER DryRun
     Show what would change in AddOns without changing it.
@@ -29,15 +30,15 @@
     Don't install FlareUIPlus.
 
 .PARAMETER BuildTo
-    Don't install: build FlareUI (this tree as it is, as a release packages it) and FlareUIDev into
-    <BuildTo>\FlareUI and <BuildTo>\FlareUIDev, check both and stop. No AddOns folder needed; it also runs
+    Don't install: build FlareUI (this tree as it is, as a release packages it), FlareUIDev and FlareUIPlus into
+    <BuildTo>\FlareUI, <BuildTo>\FlareUIDev and <BuildTo>\FlareUIPlus, check them and stop. No AddOns folder needed; it also runs
     under pwsh on Linux (the sync-upstream workflow zips them).
 
 .EXAMPLE
     ./tools/install.ps1 -DryRun
 
 .EXAMPLE
-    ./tools/install.ps1 -PlusPath C:\src\github\devgar\FlareUIPlus
+    ./tools/install.ps1 -SkipDev
 #>
 [CmdletBinding()]
 param(
@@ -230,7 +231,8 @@ function Build-Dev([string]$stage, [bool]$dev = $true) {
 
     $ignore = Get-PkgmetaIgnore
     # files of this fork that a release of upstream wouldn't have either (.pkgmeta stays upstream's)
-    foreach ($i in 'CLAUDE.md', 'mise.toml', 'dist') { $ignore.Add($i) }
+    # FlareUIPlus/ is an addon of its own (Build-Plus)
+    foreach ($i in 'CLAUDE.md', 'mise.toml', 'dist', 'FlareUIPlus') { $ignore.Add($i) }
     # tracked files plus new files not yet added (git's ignore rules apply), as they are in the working tree
     $raw = (& git -C $Repo -c core.quotepath=off ls-files -z --cached --others --exclude-standard) -join ''
     if ($LASTEXITCODE) { throw 'git ls-files failed' }
@@ -264,6 +266,43 @@ function Build-Dev([string]$stage, [bool]$dev = $true) {
         $count++
     }
     Say "  built $count files ($changed rewritten) in $stage"
+}
+
+# ---------------------------------------------------------------------------------------------- FlareUIPlus build
+
+# The FlareUIPlus folder: -PlusPath, else FlareUIPlus\ in this clone (plus), else a clone next to this one.
+function Resolve-PlusPath {
+    $p = $PlusPath
+    if (-not $p) {
+        foreach ($guess in (Join-Path $Repo 'FlareUIPlus'), (Join-Path (Split-Path $Repo -Parent) 'FlareUIPlus')) {
+            if (Test-Path -LiteralPath (Join-Path $guess 'FlareUIPlus.toc')) { $p = $guess; break }
+        }
+        if (-not $p) { return $null }
+    }
+    if (-not (Test-Path -LiteralPath $p -PathType Container)) { throw "-PlusPath not found: $p" }
+    $p = (Resolve-Path -LiteralPath $p).Path
+    if (-not (Test-Path -LiteralPath (Join-Path $p 'FlareUIPlus.toc'))) { throw "FlareUIPlus.toc not found in $p" }
+    return $p
+}
+
+# Copies the addon's files into $stage: everything but its tests, build.sh, dist and dotfiles.
+function Build-Plus([string]$src, [string]$stage) {
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    $count = 0
+    foreach ($f in Get-ChildItem -LiteralPath $src -Recurse -File -Force) {
+        $rel = $f.FullName.Substring($src.Length + 1)
+        $parts = $rel -split '[\\/]'
+        if ($parts | Where-Object { $_.StartsWith('.') }) { continue }
+        if ($parts[0] -in 'tests', 'dist' -or $rel -eq 'build.sh') { continue }
+        $dst = Join-Path $stage $rel
+        $dir = Split-Path $dst -Parent
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        [IO.File]::Copy($f.FullName, $dst, $true)
+        [IO.File]::SetLastWriteTimeUtc($dst, $f.LastWriteTimeUtc)
+        $count++
+    }
+    Say "  built $count files in $stage"
 }
 
 # ---------------------------------------------------------------------------------------------- checks
@@ -322,6 +361,14 @@ if ($BuildTo) {
         Build-Dev $stage $dev
         Test-Copy $stage "$name.toc" $dev $luajit
     }
+    $plus = Resolve-PlusPath
+    Say ''
+    if ($plus) {
+        Say "FlareUIPlus, from $plus"
+        $stage = Join-Path $BuildTo 'FlareUIPlus'
+        Build-Plus $plus $stage
+        Test-Copy $stage 'FlareUIPlus.toc' $false $luajit
+    } else { Say 'FlareUIPlus: skipped (no FlareUIPlus folder)' }
     if ($Problems) { Bad "$Problems check(s) failed"; exit 1 }
     Say ''
     Say "Built in $BuildTo."
@@ -350,20 +397,18 @@ if (-not $SkipDev) {
 
 if (-not $SkipPlus) {
     Say ''
-    if (-not $PlusPath) {
-        $guess = Join-Path (Split-Path $Repo -Parent) 'FlareUIPlus'
-        if (Test-Path -LiteralPath $guess -PathType Container) { $PlusPath = $guess }
-    }
-    if (-not $PlusPath) {
-        Say 'FlareUIPlus: skipped (no -PlusPath and no FlareUIPlus folder next to this clone)'
+    $plus = Resolve-PlusPath
+    if (-not $plus) {
+        Say 'FlareUIPlus: skipped (no -PlusPath, no FlareUIPlus folder in or next to this clone)'
         $Summary.Add('FlareUIPlus: skipped')
     } else {
-        if (-not (Test-Path -LiteralPath $PlusPath -PathType Container)) { throw "-PlusPath not found: $PlusPath" }
-        $PlusPath = (Resolve-Path -LiteralPath $PlusPath).Path
-        if (-not (Test-Path -LiteralPath (Join-Path $PlusPath 'FlareUIPlus.toc'))) { throw "FlareUIPlus.toc not found in $PlusPath" }
-        Say "FlareUIPlus, from $PlusPath"
+        Say "FlareUIPlus, from $plus"
+        $stage = Join-Path ([IO.Path]::GetTempPath()) 'flareui-install\FlareUIPlus'
+        Build-Plus $plus $stage
+        Test-Copy $stage 'FlareUIPlus.toc' $false $luajit
+        if ($Problems) { Bad 'the built copy failed its checks: FlareUIPlus was not installed'; exit 1 }
         $target = Get-Target $addOns 'FlareUIPlus'
-        $files = Invoke-Mirror $PlusPath $target @('/XD', '.git', 'tests', 'dist', '/XF', 'build.sh')
+        $files = Invoke-Mirror $stage $target @()
         $Summary.Add((Show-Changes $files $target))
         if (-not $DryRun) { Test-Copy $target 'FlareUIPlus.toc' $false $luajit }
     }

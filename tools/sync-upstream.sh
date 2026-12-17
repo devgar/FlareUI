@@ -34,6 +34,12 @@ run_tests() {
         [[ $test == tools/tests/perf-helpers.lua ]] && continue
         "${LUAJIT[@]}" "$test" >/dev/null 2>"$REPORT.err" || { failed+=("$test"); cat "$REPORT.err" >&2; }
     done
+    # FlareUIPlus (plus only) runs its tests from its own folder
+    for test in FlareUIPlus/tests/*.lua; do
+        [[ -f $test ]] || continue
+        (cd FlareUIPlus && "${LUAJIT[@]}" "${test#FlareUIPlus/}") >/dev/null 2>"$REPORT.err" ||
+            { failed+=("$test"); cat "$REPORT.err" >&2; }
+    done
     if (( ${#failed[@]} )); then
         fail "Tests fail on \`$branch\` after the sync." "" \
              "$(printf -- '- `%s`\n' "${failed[@]}")" "" \
