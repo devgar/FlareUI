@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: FlareUI
-## Version: 7.3.16
+## Version: 7.4
 ## Author: Malkkav
 ## X-Curse-Project-ID: 1718307
 ## X-Wago-ID: O67bb0N3
@@ -113,6 +113,7 @@ Modules\ZoneText.lua
 Modules\Tooltips.lua
 Modules\ItemStats.lua
 Modules\ObjectiveTracker.lua
+Modules\DataBar.lua
 Modules\RadialMenu.lua
 
 # Settings panel
@@ -137,6 +138,7 @@ Settings\Pages\ResourceBars.lua
 Settings\Pages\Nameplates.lua
 Settings\Pages\Chat.lua
 Settings\Pages\DamageMeter.lua
+Settings\Pages\DataBar.lua
 Settings\Pages\Tooltips.lua
 Settings\Pages\Auras.lua
 Settings\Pages\BuffReminders.lua
