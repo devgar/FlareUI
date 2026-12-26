@@ -23,6 +23,9 @@ local DEFAULTS = {
         flip = false,      -- the picture turned the other way round
         positions = {},    -- Edit Mode layout name -> { point, x, y }
     },
+    manaOnly = {
+        enabled = true,    -- FlareUI's Power Bar hides while its Druid Mana bar shows
+    },
     rangeBar = {
         enabled = true,
         anchor = "target", -- under FlareUI's target frame when there is one; "free": where you drag it
@@ -91,5 +94,5 @@ SlashCmdList["FLAREUIPLUS"] = function(message)
         module:Slash(rest or "")
         return
     end
-    ns.Print("/fup portrait ...   (/fup portrait help)")
+    ns.Print("/fup portrait ...   (/fup portrait help)   |   /fup mana on | off")
 end

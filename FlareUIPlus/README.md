@@ -32,6 +32,13 @@ target is, from 0 to 50 yards. Without FlareUI's unit frames it sits where you d
   `/frz gap N`, `/frz lead <seconds>`, `/frz sound|flash on|off`, `/frz on|off`, `/frz debug`.
 - It measures ten times a second only while a hostile, living target is selected.
 
+## Mana only
+
+In Bear and Cat Form, FlareUI's Power Bar (rage, energy) hides while its Druid Mana bar shows, so only the mana
+is up. The Power Bar returns in caster form; both show in Edit Mode. Needs both bars on in FlareUI's resource bars.
+
+- **Commands:** `/fup mana on | off`
+
 ## Install
 
 Copy the `FlareUIPlus` folder into `Interface/AddOns/`. It works with FlareUI or FlareUIDev loaded (optional
@@ -39,7 +46,7 @@ dependency); without either it still runs and is placed by command.
 
 ## Tests
 
-`luajit tests/targetportrait.lua`, `tests/rangelogic.lua` and `tests/rangebar.lua` stub the client API and drive
+`luajit tests/targetportrait.lua`, `tests/rangelogic.lua`, `tests/rangebar.lua` and `tests/manaonly.lua` stub the client API and drive
 the modules with events.
 `./build.sh` writes `dist/FlareUIPlus.zip` (the addon only).
 

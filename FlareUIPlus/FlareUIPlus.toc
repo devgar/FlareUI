@@ -10,3 +10,4 @@ Core.lua
 Modules\TargetPortrait.lua
 Modules\RangeLogic.lua
 Modules\RangeBar.lua
+Modules\ManaOnly.lua
