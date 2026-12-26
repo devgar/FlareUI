@@ -45,6 +45,10 @@ local GROUPS = { "top", "combat", "map", "interface", "bottom" }
 -- FlareUI's version starts with it, until the player has opened the row's page once (db.global.newSeen).
 -- Filled by tools/newtags.js on each release.
 Settings.NEW = {
+    ["adv.copies"] = "7.4",
+    ["adv.layoutGet"] = "7.4",
+    ["adv.layoutSwitch"] = "7.4",
+    ["ch.moveToasts"] = "7.4",
     ["db.border"] = "7.4",
     ["db.center"] = "7.4",
     ["db.em.content"] = "7.4",
@@ -58,6 +62,23 @@ Settings.NEW = {
     ["db.progress"] = "7.4",
     ["db.reorder"] = "7.4",
     ["db.right"] = "7.4",
+    ["np.textOnTarget"] = "7.4",
+    ["qol.restock"] = "7.4",
+    ["qol.restockAmmo"] = "7.4",
+    ["qol.restockReagents"] = "7.4",
+    ["qol.restockWater"] = "7.4",
+    ["qol.setBuyBack"] = "7.4",
+    ["qol.setPrimary"] = "7.4",
+    ["qol.setSecondary"] = "7.4",
+    ["qol.setSellGuard"] = "7.4",
+    ["qol.smartMacros"] = "7.4",
+    ["qt.clickCtrl"] = "7.4",
+    ["qt.clickLeft"] = "7.4",
+    ["qt.clickMiddle"] = "7.4",
+    ["qt.clickRight"] = "7.4",
+    ["qt.clickShift"] = "7.4",
+    ["qt.dialogNumbers"] = "7.4",
+    ["qt.dialogSpace"] = "7.4",
 }
 
 --------------------------------------------------
@@ -323,6 +344,10 @@ Settings.GAMEPAD_OFF = {
     ["qt.autoAcceptQuests"] = true, ["qt.autoTurnInQuests"] = true, ["qol.mailBook"] = true,
     ["qol.bulkBuy"] = true, ["qol.merchantWide"] = true, ["qol.fishCast"] = true, ["qol.cameraZoomSpeed"] = true,
     ["qol.move"] = true, ["qol.skipGossip"] = true, ["qol.taxiMap"] = true,
+    ["ch.headerButtons"] = true, ["ch.copyButton"] = true,
+    ["bl.bagButtons"] = true, ["bl.bagReverse"] = true, ["bl.bagCombineEmpty"] = true, ["bl.bagAutoOpen"] = true,
+    ["bl.skipLoot"] = true, ["qol.setSellGuard"] = true,
+    ["bl.lootWindow"] = true, ["bl.lootWindowOrder"] = true, ["bl.lootWindowFreeSlots"] = true,
 }
 function Settings:GamepadOff(row)
     if not row then return false end
@@ -404,8 +429,7 @@ end
 local resetPaths = {
     ['uf.main']='unitframes.units.player.enabled',
     ['qol.move']='tweaks.moveAnyFrame',
-    ['tt.anchor']='tooltips.anchor', ['tt.posWorld']='tooltips.anchor', ['tt.posFrames']='tooltips.anchorFrames',
-    ['tt.posBars']='tooltips.anchorBars', ['tt.posOther']='tooltips.anchorOther', ['tt.posAuras']='tooltips.anchorAuras', ['tt.posGroupAuras']='tooltips.anchorGroupAuras', ['tt.borders']='tooltips.borderByReaction',
+    ['tt.borders']='tooltips.borderByReaction',
     ['tt.ids']='tooltips.showItemID', ['tt.showWorld']='tooltips.visibility.worldUnits',
 }
 function Row:ResetValue()
@@ -428,27 +452,24 @@ function Row:ResetValue()
     if key == 'qol.uiScaleCustom' then return 100 end
     if key == 'tt.healthBar' then return D('tooltips.hideHealthBar') and 'off' or ((D('tooltips.healthBarPlace') == 'inside' and 'inside' or 'below') .. (D('tooltips.healthBarNumbers') and ',numbers' or '')) end
     if key == 'tt.classNames' then return D('tooltips.nameColor') == 'class' end
-    local hide = ({['ch.social']='chat.socialHide',['ch.channels']='chat.channelHide',['ch.menu']='chat.menuHide'})[key]
-    if hide then return not D(hide) end
     if key == 'ab.xpQuest' then return D('actionbars.xpbar.questXP') and (D('actionbars.xpbar.questXPMode') or 'done') or 'off' end
     if key == 'qt.sort' then
         return D('objectivetracker.sortByLevel') and 'level' or D('objectivetracker.sortByProgress') and 'progress' or D('objectivetracker.zoneFirst') and 'zone' or 'distance'
     end
     if key == 'qt.minimizeButton' then return D('objectivetracker.minimizeStyle') == 'button' end
-    if key == 'qt.minInstances' then return D('objectivetracker.autoMinimize.dungeon') == 'minimize' end
-    if key == 'qt.minCombat' then return D('objectivetracker.autoMinimize.combat') == 'minimize' end
 end
 -- What a section's Reset changes: only rows the player can see and use, that differ from their
 -- default. Never a keybind (it would unbind a key), a row that needs a reload (a frame switch, the
 -- frame style, UI Scale: too big for a one-click reset), or one marked noReset.
 local NO_RESET_KINDS = { expander = true, button = true, buttons = true, text = true, legend = true, keybind = true }
-function Settings:SectionDefaults(moduleKey, sectionKey, tab)
+-- (kept: the rows it leaves alone because they need a reload)
+function Settings:SectionDefaults(moduleKey, sectionKey, tab, kept)
     local module = self.modules[moduleKey]
     local section = module and module.sectionByKey[sectionKey]
     local list = {}
     for _, row in ipairs(Settings.SectionRows(section)) do
         local onTab = not tab or (row.tab or (module.tabs and module.tabs[1].key) or 'settings') == tab
-        if onTab and not NO_RESET_KINDS[row.kind] and not row.reload and not row.noReset
+        if onTab and not NO_RESET_KINDS[row.kind] and (row.reload or false) == (kept or false) and not row.noReset
                 and not row:IsHidden() and not row:IsDisabled() then
             local value = row:ResetValue()
             if value ~= nil and row:Get() ~= value then list[#list + 1] = { row = row, value = value } end
@@ -1264,6 +1285,11 @@ local function DefaultLabel(row)
     if kind ~= "choice" and kind ~= "dropdown" and kind ~= "range" then return nil end
     local okC, choices = pcall(row.Choices, row)
     if not okC then return nil end
+    -- (a list with extra ticks, as Threat Text's side: Off says only that, as its box does)
+    if row.toggles and row.toggles.keep then
+        local rest = ns.Conditions.SplitKeep(d, row.toggles)
+        if rest == row.toggles.empty then d = rest end
+    end
     local names, wanted = {}, {}
     if kind == "dropdown" and type(d) == "string" then
         for token in d:gmatch("[^,]+") do wanted[#wanted + 1] = token end

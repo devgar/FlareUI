@@ -1251,7 +1251,7 @@ local function AddThreat(unit)
     -- no row for a member with no threat on the mob
     if value == nil or value <= 0 then return end
     local owner = PetOwner(unit)
-    local name = UnitName(unit)
+    local name = ns.UnitDisplayName(unit, nil, true, true)   -- (first name and surname, as the damage rows)
     local class = s.classOf[unit]
     if class == nil then
         local _, read = UnitClass(owner or unit)
@@ -1527,7 +1527,7 @@ local function SampleThreat()
     local s = threatScratch
     wipe(s.list)
     local names = LOCALIZED_CLASS_NAMES_MALE or {}
-    local me = UnitName("player")
+    local me = ns.UnitDisplayName("player", nil, true, true)
     local _, myClass = UnitClass("player")
     local samples = {
         { names.WARRIOR or "Warrior", "WARRIOR", 10000, 100, true },
@@ -2747,13 +2747,18 @@ local autoFading = false
 
 -- runs every frame under Show on Mouseover, so the window callback is made once
 local mouseOverWindow = false
-local function CheckWindowMouse(window) if window:IsShown() and window:IsMouseOver() then mouseOverWindow = true end end
+-- (a window being dragged hides its place from addons, the pointer's answer too: that is no)
+function DamageMeter.Over(frame)
+    local over = frame:IsMouseOver()
+    return canaccessvalue(over) and over == true
+end
+local function CheckWindowMouse(window) if window:IsShown() and DamageMeter.Over(window) then mouseOverWindow = true end end
 
 local function MeterUnderMouse(meter)
-    if meter:IsMouseOver() then return true end
+    if DamageMeter.Over(meter) then return true end
     -- the separate threat window while it shows and fades with the meter (Visibility Same as Meter)
     local threat = Solo.frame
-    if threat and threat:IsShown() and Solo.holder:GetParent() == meter and threat:IsMouseOver() then return true end
+    if threat and threat:IsShown() and Solo.holder:GetParent() == meter and DamageMeter.Over(threat) then return true end
     mouseOverWindow = false
     if type(meter.ForEachSessionWindow) == "function" then
         meter:ForEachSessionWindow(CheckWindowMouse)
@@ -2850,6 +2855,11 @@ end
 function DamageMeter.MouseShows()
     local V = ns.Visibility
     return V and V.HasToken and V:HasToken("meter", "mouseover") or false
+end
+-- Never: gone at once and for good, as every other frame (no Fade Delay, Hide Speed or Faded Opacity)
+function DamageMeter.OnNever()
+    local V = ns.Visibility
+    return V and V.GetShow and V:GetShow("meter") == "never" or false
 end
 -- the pointer on the meter (in a fade group, it brings the group back)
 function DamageMeter.FadeMouse()
@@ -2988,9 +2998,11 @@ local function ApplyVisibilityBody(meter)
         ShowMeter(meter)
         meter:SetAlpha(1)
         meter.FlareUI_Up = true
-    elseif not MeterAllowed() or DamageMeter.hiddenUntilGroup then
+    elseif not MeterAllowed() or DamageMeter.hiddenUntilGroup or DamageMeter.OnNever() then
+        CancelFadeDelay()
         hideWhenFaded = false
         autoFading = false
+        fadeDriver:Hide()
         meter:Hide()
         if DamageMeter.viewBackPending then DamageMeter.ShowDamageViews() end
         meter.FlareUI_Up = false
@@ -3879,14 +3891,17 @@ function DamageMeter.Report.Send(window, chatType, target)
     end
 end
 
--- a player of your side as the target: their name with the realm (when it isn't yours)
+-- a player of your side as the target: first name and surname, as the game's own whisper takes them
 function DamageMeter.Report.WhisperTarget()
     if not (UnitExists("target") and UnitIsPlayer("target")) or UnitIsUnit("target", "player") then return nil end
     if not UnitCanCooperate("player", "target") then return nil end
-    local name, realm = UnitName("target")
-    name, realm = DamageMeter.Report.Text(name), DamageMeter.Report.Text(realm)
-    if not name then return nil end
-    return realm and (name .. "-" .. realm) or name
+    local name, surname = UnitName("target")
+    if not DamageMeter.Report.Text(name) then return nil end
+    if canaccessvalue(surname) and (surname == nil or surname == "") then return name end
+    -- (a surname that can't be read: the first name alone could reach someone else)
+    if not DamageMeter.Report.Text(surname) then return nil end
+    local consts = Constants and Constants.CharacterNameSeparatorConsts
+    return name .. (consts and consts.CHARACTERNAME_SURNAME_SEPARATOR or " ") .. surname
 end
 
 -- the submenu: channels (only those usable now), Whisper Target, and Lines
@@ -3930,7 +3945,15 @@ function DamageMeter.Report.AddMenu(root, window)
         local who = DamageMeter.Report.WhisperTarget()
         if who then DamageMeter.Report.Send(window, "WHISPER", who) end
     end)
-    if not DamageMeter.Report.WhisperTarget() then whisper:SetEnabled(false) end
+    if not DamageMeter.Report.WhisperTarget() then
+        whisper:SetEnabled(false)
+        if whisper.SetTooltip then
+            whisper:SetTooltip(function(tooltip)
+                GameTooltip_SetTitle(tooltip, L["Whisper Target"])
+                GameTooltip_AddNormalLine(tooltip, L["Target a player of your side first."])
+            end)
+        end
+    end
     ns.MenuDivider(sub)
     ns.MenuTitle(sub, L["Lines"])
     for _, n in ipairs(DamageMeter.Report.LINES) do
@@ -4021,7 +4044,9 @@ end
 -- The chat fades (its Visibility): on the Meter tab the meter goes with the window it stands in
 function DamageMeter:SetChatTabAlpha(alpha)
     local meter = _G.DamageMeter
-    if not (meter and self.chatTabActive and self:ChatTabAvailable()) or fadeDriver:IsShown() then return end
+    if not (meter and self.chatTabActive and self:ChatTabAvailable()) then return end
+    -- still fading in: it ends at the chat's new alpha (a chat already done would leave it at the old one)
+    if fadeDriver:IsShown() then fadeTarget = alpha return end
     if meter:IsShown() then meter:SetAlpha(alpha) end
 end
 
@@ -4120,11 +4145,12 @@ end
 -- Don't Show Again: damagemeter.visibilityNoWarn.
 ns.Dialogs["FLAREUI_METER_VISIBILITY"] = {
     text = L["FlareUI's meter needs two of Blizzard's own damage meter settings set this way in Edit Mode:\n\nVisibility: Always\nTransparency: 100%\n\nOpen Edit Mode, click the Damage Meter and set them there. FlareUI's own Visibility and Opacity then take over."],
-    -- (no Open Edit Mode button: Edit Mode opened from addon code taints Blizzard's stance bar, kylie 12-18; the
-    -- text says where to set it. Escape and the pad's back button answer Okay.)
-    button1 = L["Don't Show Again"],
-    button2 = OKAY or "Okay",
-    OnAccept = function()
+    -- (no Open Edit Mode button: Edit Mode opened from addon code taints Blizzard's stance bar; the
+    -- text says where to set it.)
+    button1 = OKAY or "Okay",
+    button3 = L["Don't Show Again"],
+    uninvited = true,
+    OnAlt = function()
         local db = GetDb()
         if db then db.visibilityNoWarn = true end
     end,
@@ -4191,9 +4217,8 @@ function DamageMeter:Init()
             SafeCall(Dock.ModifyWindowMenu, owner, rootDescription, GetWindowSettingsDropdown)
             -- Report to Chat
             SafeCall(DamageMeter.Report.ModifyWindowMenu, owner, rootDescription, GetWindowSettingsDropdown)
-            -- Hide Until Next Group (xjsc16x's idea): the meter away for this group
-            -- (not in the chat, where it is a tab); it comes back when you join another group, or after
-            -- a reload. Its Visibility stays as set.
+            -- Hide Until Next Group: the meter away for this group (not in the chat, where it is a tab); it
+            -- comes back when you join another group, or after a reload. Its Visibility stays as set.
             if not DamageMeter:ChatTabAvailable() then
                 ns.MenuDivider(rootDescription)
                 rootDescription:CreateButton(L["Hide Until Next Group"], function() DamageMeter.HideUntilGroup() end)

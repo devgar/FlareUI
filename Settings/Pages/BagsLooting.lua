@@ -6,7 +6,7 @@ local S = ns.Settings
 -- BAGS & LOOTING (out of Quality of Life)
 -- Bags tab: the bag window (Modules/Bags.lua's layout), what is drawn on the item slots, and
 -- tweaks. Looting tab: Faster Auto Loot, Skip Loot Confirmations (Tweaks.lua), the Loot Roll Window
--- (LootRolls.lua), the Loot Window (LootWindow.lua) and the Loot Feed (LootFeed.lua). Bank & Vendor tab: the bank window and the vendor options. Fonts tab: the bags' texts, Loot Rolls and Loot Feed. The saved values stay in tweaks.*; the module's
+-- (LootRolls.lua), the Loot Window (LootWindow.lua) and the Loot Feed (LootFeed.lua). Bank & Vendor tab: the bank window, the vendor options and Restock at Vendors (Restock.lua). Fonts tab: the bags' texts, Loot Rolls and Loot Feed. The saved values stay in tweaks.*; the module's
 -- own switch is tweaks.bagModule (ns.BagModuleOn: on for anyone who had Quality of Life on).
 --------------------------------------------------
 local function Refresh() if ns.Tweaks then ns.Tweaks:Refresh() end end
@@ -35,7 +35,7 @@ S:Row{ key = "bl.combinedNote", kind = "text", noTitle = true, tab = "bags", sec
     hidden = function() return BagAddon() or (ns.Bags and ns.Bags.IsCombined and ns.Bags:IsCombined()) or false end }
 -- Combined Backpack (it explains why the rows below are greyed): Blizzard's own Use
 -- Combined Bags, switched from here. FlareUI saves nothing: Blizzard's checkbox and this one always agree.
-S:Row{ key = "bl.bagCombined", lead = true, tab = "bags", disabled = BagAddon,   -- (lead: every row below reads it)
+S:Row{ key = "bl.bagCombined", lead = true, reloadNote = true, tab = "bags", disabled = BagAddon,   -- (lead: every row below reads it)
     get = function() return GetCVarBool("combinedBags") and true or false end,
     set = function(on)
         SetCVar("combinedBags", on and 1 or 0)
@@ -109,20 +109,21 @@ S:Row{ key = "bl.bagSkinSlots", kind = "dropdown", tab = "bags", toggles = SKIN_
     end,
     resetValue = function() return SkinValue(function(p) return S:DefaultPath(p) end) end }
 -- Item Icons: Junk Coin, Item Level, Uncollected Appearances, Pet Food Marker,
--- BoE Text and Equipment Set Icon as toggles, each its own saved switch. Not greyed beside a bag addon: Item Level
+-- BoE Text, Equipment Set Icon, Equipment Set Name and Unusable Items in Red as toggles, each its own saved switch. Not greyed beside a bag addon: Item Level
 -- (the character sheet) and Pet Food Marker (Tweaks.lua) work without FlareUI's bags.
 local ITEM_ICONS = {
     { "junk", "tweaks.bagJunkIcon" }, { "itemLevel", "tweaks.bagItemLevel" }, { "uncollected", "tweaks.bagUncollected" },
     { "petFood", "tweaks.petFood" }, { "boe", "tweaks.bagBoE" }, { "set", "tweaks.bagSetIcon" },
+    { "setName", "tweaks.bagSetName" }, { "unusable", "tweaks.bagUnusable" },
 }
-local ITEM_ICONS_SPEC = { exclusive = { "none" }, tokens = { "junk", "itemLevel", "uncollected", "petFood", "boe", "set" }, empty = "none" }
+local ITEM_ICONS_SPEC = { exclusive = { "none" }, tokens = { "junk", "itemLevel", "uncollected", "petFood", "boe", "set", "setName", "unusable" }, empty = "none" }
 local function ItemIconsValue(read)
     local on = {}
     for _, t in ipairs(ITEM_ICONS) do if read(t[2]) then on[#on + 1] = t[1] end end
     return #on > 0 and table.concat(on, ",") or "none"
 end
 S:Row{ key = "bl.bagItemIcons", kind = "dropdown", tab = "bags", toggles = ITEM_ICONS_SPEC,
-    choices = { "none", { divider = true }, "junk", "itemLevel", "uncollected", "petFood", "boe", "set" },
+    choices = { "none", { divider = true }, "junk", "itemLevel", "uncollected", "petFood", "boe", "set", "setName", "unusable" },
     get = function() return ItemIconsValue(function(p) return S:GetPath(p) end) end,
     set = function(value)
         local on = ns.Conditions.Set(value, ITEM_ICONS_SPEC)
@@ -157,7 +158,7 @@ S:Row{ key = "bl.skipLoot", half = true, tab = "looting", path = "tweaks.skipLoo
 -- Window: one choice over the switch (tweaks.lootRolls) and the growth (tweaks.lootRollGrowth: which
 -- edge stays at the Edit Mode spot). On and off take a reload; the growth is live.
 local startRolls
-S:Row{ key = "bl.lootRolls", kind = "choice", tab = "looting", choices = { "off", "down", "up" },
+S:Row{ key = "bl.lootRolls", kind = "choice", reloadNote = true, tab = "looting", choices = { "off", "down", "up" },
     get = function()
         if not S:GetPath("tweaks.lootRolls") then return "off" end
         return S:GetPath("tweaks.lootRollGrowth") == "up" and "up" or "down"
@@ -183,7 +184,7 @@ S:Row{ key = "bl.lootRolls", kind = "choice", tab = "looting", choices = { "off"
 -- (tweaks.lootWindowGrowth: which edge stays at the Edit Mode spot), as Loot Feed. Turning it on or off
 -- asks for a reload; the growth is live. Then Row Order and Show Free Bag Slots.
 local startWindow
-S:Row{ key = "bl.lootWindow", kind = "choice", tab = "looting", choices = { "off", "down", "up" },
+S:Row{ key = "bl.lootWindow", kind = "choice", reloadNote = true, tab = "looting", choices = { "off", "down", "up" },
     get = function()
         if not S:GetPath("tweaks.lootWindow") then return "off" end
         return S:GetPath("tweaks.lootWindowGrowth") == "up" and "up" or "down"
@@ -202,16 +203,16 @@ S:Row{ key = "bl.lootWindow", kind = "choice", tab = "looting", choices = { "off
         if v ~= "off" and ns.LootWindow and ns.LootWindow.Replace then ns.LootWindow:Replace() end
     end }
 S:Row{ key = "bl.lootWindowOrder", kind = "choice", tab = "looting", path = "tweaks.lootWindowOrder",
-    choices = { "top", "bottom" }, disabled = function() return not S:GetPath("tweaks.lootWindow") end,
+    choices = { "top", "bottom" }, disabled = function() return not S:GetPath("tweaks.lootWindow") end, needs = "bl.lootWindow",
     apply = function() if ns.LootWindow and ns.LootWindow.Refresh then ns.LootWindow:Refresh() end end }
 S:Row{ key = "bl.lootWindowFreeSlots", tab = "looting", path = "tweaks.lootWindowFreeSlots",
-    disabled = function() return not S:GetPath("tweaks.lootWindow") end,
+    disabled = function() return not S:GetPath("tweaks.lootWindow") end, needs = "bl.lootWindow",
     apply = function() if ns.LootWindow and ns.LootWindow.Refresh then ns.LootWindow:Refresh() end end }
 -- Loot Feed: what you loot floats up beside you (LootFeed.lua); placed in Edit Mode
 -- Loot Feed: Off, Square Icons or Round Icons. Saved in tweaks.lootFeed,
 -- and the shape in tweaks.lootFeedIcons (square unset). Turning it on or off asks for a reload; the shape is live.
 local startFeed
-S:Row{ key = "bl.lootFeed", kind = "choice", tab = "looting", choices = { "off", "square", "round" },
+S:Row{ key = "bl.lootFeed", kind = "choice", reloadNote = true, tab = "looting", choices = { "off", "square", "round" },
     get = function()
         if not S:GetPath("tweaks.lootFeed") then return "off" end
         return S:GetPath("tweaks.lootFeedIcons") == "round" and "round" or "square"
@@ -279,11 +280,39 @@ S:Row{ key = "bl.bankTight", half = true, tab = "bank", path = "tweaks.bankTight
 S:Row{ key = "qol.repair", half = true, module = "bl", tab = "bank", section = "qol.vendor", path = "tweaks.autoRepair", apply = Refresh }
 -- the guild bank pays Auto Repair first; greyed with Auto Repair off
 S:Row{ key = "qol.repairGuild", half = true, module = "bl", tab = "bank", section = "qol.vendor", path = "tweaks.repairGuild",
-    disabled = function() return not S:GetPath("tweaks.autoRepair") end }
+    disabled = function() return not S:GetPath("tweaks.autoRepair") end, needs = "qol.repair" }
 S:Row{ key = "qol.sellJunk", half = true, module = "bl", tab = "bank", section = "qol.vendor", path = "tweaks.sellJunk", apply = Refresh }
 S:Row{ key = "qol.merchantKnown", half = true, module = "bl", tab = "bank", section = "qol.vendor", path = "tweaks.merchantKnown", apply = Refresh }
 S:Row{ key = "qol.bulkBuy", half = true, module = "bl", tab = "bank", section = "qol.vendor", path = "tweaks.bulkBuy", apply = Refresh }
 S:Row{ key = "qol.merchantWide", half = true, module = "bl", tab = "bank", section = "qol.vendor", path = "tweaks.merchantWide", reload = true }
+-- set items (EquipmentSets.lua): the offer to buy one back, and the stop on the first right-click
+local function SetsRefresh() if ns.EquipmentSets then ns.EquipmentSets:Refresh() end end
+S:Row{ key = "qol.setBuyBack", half = true, module = "bl", tab = "bank", section = "qol.vendor", path = "tweaks.setBuyBack", apply = SetsRefresh }
+S:Row{ key = "qol.setSellGuard", half = true, module = "bl", tab = "bank", section = "qol.vendor", path = "tweaks.setSellGuard", apply = SetsRefresh }
+
+-- Restock at Vendors (Restock.lua): the kinds as toggles, saved as "none" or the ticked tokens
+-- ("reagents,water"), then how many stacks of each to keep
+local RESTOCK_SPEC = { exclusive = { "none" }, tokens = { "reagents", "ammo", "water" }, empty = "none" }
+local function RestockRefresh() if ns.Restock then ns.Restock:Refresh() end end
+S:Row{ key = "qol.restock", kind = "dropdown", module = "bl", tab = "bank", section = "qol.restocking",
+    toggles = RESTOCK_SPEC, choices = { "none", { divider = true }, "reagents", "ammo", "water" },
+    get = function() return S:GetPath("tweaks.restock") or "none" end,
+    set = function(value)
+        local on, picked = ns.Conditions.Set(value, RESTOCK_SPEC), {}
+        for _, token in ipairs(RESTOCK_SPEC.tokens) do if on[token] then picked[#picked + 1] = token end end
+        S:SetPath("tweaks.restock", #picked > 0 and table.concat(picked, ",") or "none")
+    end,
+    resetValue = function() return S:DefaultPath("tweaks.restock") or "none" end,
+    apply = RestockRefresh }
+local function RestockStacks(key, path, kind, most, name)
+    local choices = {}
+    for n = 1, most do choices[n] = { n, tostring(n) } end
+    S:Row{ key = key, kind = "range", module = "bl", tab = "bank", section = "qol.restocking", path = path, choices = choices,
+        disabled = function() return not ns.Conditions.Set(S:GetPath("tweaks.restock") or "none", RESTOCK_SPEC)[kind] end, needs = name }
+end
+RestockStacks("qol.restockReagents", "tweaks.restockReagents", "reagents", 10, L["Reagents"])
+RestockStacks("qol.restockAmmo", "tweaks.restockAmmo", "ammo", 20, L["Ammo"])
+RestockStacks("qol.restockWater", "tweaks.restockWater", "water", 10, L["Water"])
 
 -- FONTS: the bag icons' text and the loot feed's lines (live)
 S:FontRows{ module = "bl", tab = "fonts", section = "bl.fonts", fonts = {

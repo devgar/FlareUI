@@ -595,7 +595,7 @@ do
 end
 assert(live.threatKey == "gaining" and live.threatText:GetText() == "80%")
 -- Threat Percentage in its own box, on the side away from the level, never in its place
-assert(live.threatInLevel == false and live.threatBoxOn and live.threatBox:IsShown())
+assert(live.threatBoxOn and live.threatBox:IsShown())
 -- the threat box is part of the plate: your target's border colour and Outer Glow reach it too
 do
     local tdb = live.tdb
@@ -1108,6 +1108,33 @@ aliases.target = env.CreateFrame("Frame", nil, env.UIParent)
 send("PLAYER_TARGET_CHANGED")
 nextFrame()
 assert(not live.targetTint:IsShown() and live.root:GetAlpha() == 0.55)
+-- Bar Text Only on Target: the numbers and the bar's name show on your target alone, and in no other state
+do
+    local was, slot, shownName = live.tdb, live.nameSlot, live.name:IsShown()
+    local mine = aliases.target
+    live.nameSlot = "left"
+    local function look(on, target)
+        live.tdb = setmetatable({ textOnTarget = on }, { __index = was })
+        aliases.target = target and gamePlate or mine
+        live.targetShown = nil
+        plates.UpdateTarget(live, aliases.target)
+        return live.textHolder:IsShown(), live.name:IsShown()
+    end
+    local numbers, name = look(false, false)
+    assert(live.textOn and numbers and name, "off: on every plate")
+    numbers, name = look(true, false)
+    assert(not numbers and not name, "on: gone from the other plates")
+    numbers, name = look(true, true)
+    assert(numbers and name, "on: back on your target")
+    live.nameOnly = true
+    live.name:Show()
+    numbers, name = look(true, false)
+    assert(name, "Name Only keeps its name")
+    live.nameOnly = false
+    look(false, false)
+    live.tdb, live.nameSlot, aliases.target = was, slot, mine
+    live.name:SetShown(shownName)
+end
 -- Action Target: the plate Blizzard's action targeting picked gets the target's border at half
 -- strength (always); its Scale and Opacity start Off (as the other plates) and apply once set
 do
@@ -1144,6 +1171,25 @@ do
     send("PLAYER_SOFT_ENEMY_CHANGED")
     nextFrame()
     assert(not live.softShown and live.root:GetAlpha() == 0.55, "gone with it")
+    -- the NPC the Interact Key would use gets the game's zoom with no target: taken out, with no border change
+    aliases.target, aliases.softinteract = nil, gamePlate
+    local border = live.paintedR
+    send("PLAYER_SOFT_INTERACT_CHANGED")
+    nextFrame()
+    live.scaleNow = nil   -- (set at once here, not a few plates a frame)
+    plates.ApplyScale(live)
+    assert(live.interactShown and not live.softShown and live.paintedR == border)
+    assert(math.abs(live.root:GetScale() * zoom - (live.tdb.noTargetScale or 1)) < 1e-6, "Interact: the size of the others")
+    aliases.softinteract = nil
+    send("PLAYER_SOFT_INTERACT_CHANGED")
+    nextFrame()
+    assert(not live.interactShown, "gone when you walk on")
+    live.scaleNow = nil
+    plates.ApplyScale(live)
+    assert(math.abs(live.root:GetScale() - (live.tdb.noTargetScale or 1)) < 1e-6)
+    aliases.target = target
+    send("PLAYER_TARGET_CHANGED")
+    nextFrame()
 end
 aliases.mouseover = gamePlate
 send("UPDATE_MOUSEOVER_UNIT")
@@ -1663,6 +1709,21 @@ do
         assert(text == "" and kind == "item" and asked[1] == "Creature-0-1-2-3-456-789", "Questie's mark: no count, a loot kind")
         icon = "Interface\\Addons\\Questie\\Icons\\slay.blp"
         assert(select(2, plates.QuestProgress(token)) == "monster")
+        -- (zbee 12-23) an extra objective Questie never marks done: no mark once its quest is complete
+        do
+            local complete, isComplete = {}, env.C_QuestLog.IsComplete
+            local list = { a = { questId = 905, objective = {} } }
+            env._G.QuestieLoader = { ImportModule = function() return { lookupByKey = { m_456 = list } } end }
+            env.C_QuestLog.IsComplete = function(id) return complete[id] or false end
+            assert(plates.QuestProgress(token) == "", "still open")
+            complete[905] = true
+            assert(plates.QuestProgress(token) == nil, "complete: no mark")
+            list.b = { questId = 906, objective = {} }
+            assert(plates.QuestProgress(token) == "", "another quest still needs it")
+            list.b.objective.Completed = true
+            assert(plates.QuestProgress(token) == nil, "that one's objective is done too")
+            env._G.QuestieLoader, env.C_QuestLog.IsComplete = nil, isComplete
+        end
         icon = nil
         assert(plates.QuestProgress(token) == nil, "nothing open for you in Questie either: no mark")
         icon = "x"
@@ -2741,4 +2802,31 @@ do
     env.TRP3_NAMEPLATES_ADDON, db.enabled = nil, was
 end
 
+-- a live plate's parts move as one: no snapping to whole pixels (aura rows left alone); the preview keeps it
+do
+    local function Part(f)
+        local t = f:CreateTexture()
+        function t:GetObjectType() return self.text and "FontString" or "Texture" end
+        function t:SetSnapToPixelGrid(on) self.snap = on end
+        function t:SetTexelSnappingBias(bias) self.bias = bias end
+        return t
+    end
+    local holder = env.CreateFrame("Frame", nil, env.UIParent)
+    local inner, row = env.CreateFrame("Frame", nil, holder), env.CreateFrame("Frame", nil, holder)
+    local a, b, c, text = Part(holder), Part(inner), Part(row), Part(holder)
+    text.text = true
+    local auras = { buffs = { container = row } }
+    plates.Unsnap({ holder = holder, auras = auras, sample = true })
+    assert(a.snap == nil, "preview")
+    plates.Unsnap({ holder = holder, auras = auras })
+    assert(a.snap == false and a.bias == 0 and b.snap == false and c.snap == nil and text.snap == nil)
+end
+
+-- crowd control sits in the debuff row unless it has its own icon
+for _, own in ipairs({ true, false }) do
+    local lanes = plates.LanesFor({ kind = "probe", debuffs = "all", buffs = "off", cc = own })
+    local filter
+    for _, list in pairs(lanes) do for _, lane in ipairs(list) do if lane.key == "debuffs" then filter = lane.filters[1] end end end
+    assert((filter:find("!CROWD_CONTROL", 1, true) ~= nil) == own, filter)
+end
 print("PASS: nameplates migrate presets, draw preview states and claim, update and release live plates")

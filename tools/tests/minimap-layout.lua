@@ -151,6 +151,7 @@ env.C_AddOns.GetAddOnMetadata = function(name) return name end
     env.CharacterMicroButton = env.CreateFrame("Button", "CharacterMicroButton", env.UIParent)
     env.ObjectiveTrackerFrame = env.CreateFrame("Frame", nil, env.UIParent)
     local ns = {
+        IsGamepadUI = function() return false end,
         L = setmetatable({}, { __index = function(_, key) return key end }),
         db = { profile = { minimap = db }, global = {} }, modules = {},
         RadialMenu = { MICRO_PANELS = {
@@ -390,8 +391,8 @@ do
     db.scaleLayouts = nil
     minimap:UpdateLayout()
 end
--- Data Bar > Hide Minimap Top Bar: the zone, the clock and their plate go; the calendar only where the drawer's button
--- takes its place; all back when it is switched off
+-- Data Bar > Hide Minimap Top Bar: the zone, the clock and their plate go; tracking takes the calendar's corner, with
+-- the drawer's button under it (or the calendar, without one); all back when it is switched off
 do
     local env, ns = square.ui.env, square.ns
     local hides = true
@@ -399,14 +400,28 @@ do
     local zone, clock, calendar = cluster.ZoneTextButton, env.TimeManagerClockButton, env.GameTimeFrame
     minimap:UpdateLayout()
     assert(not minimap.Header:IsShown() and zone:GetAlpha() == 0 and clock:GetAlpha() == 0 and not clock:IsMouseEnabled())
-    assert(calendar:GetAlpha() == 1, "no drawer button: the calendar stays")
+    local tracking = cluster.Tracking
+    local function At(frame, point, to, toPoint)
+        local p, rel, relPoint = frame:GetPoint()
+        return p == point and rel == to and relPoint == toPoint
+    end
+    assert(At(tracking, "TOPRIGHT", minimap.Frame, "TOPRIGHT"))
+    -- the mail icon goes up with it, level with tracking
+    local function Top(frame) return (select(5, frame:GetPoint())) end
+    local mailUp = Top(cluster.IndicatorFrame)
+    assert(mailUp == Top(tracking), "mail level with tracking")
+    assert(calendar:GetAlpha() == 1 and At(calendar, "TOP", tracking, "BOTTOM"), "no drawer button: the calendar under tracking")
     local drawer = env.CreateFrame("Button", "FlareUI_DrawerButton", cluster)
     minimap.ApplyTopBar()
-    assert(calendar:GetAlpha() == 0 and drawer:GetPoint() == "CENTER" and select(2, drawer:GetPoint()) == calendar)
+    assert(calendar:GetAlpha() == 0 and At(drawer, "TOP", tracking, "BOTTOM"))
+    minimap:UpdateLayout()
+    assert(At(tracking, "TOPRIGHT", minimap.Frame, "TOPRIGHT") and At(drawer, "TOP", tracking, "BOTTOM"), "a new layout keeps it")
     hides = false
     minimap.ApplyTopBar()
+    assert(Top(cluster.IndicatorFrame) < mailUp, "mail back under the title band")
     assert(minimap.Header:IsShown() and zone:GetAlpha() == 1 and clock:IsMouseEnabled() and calendar:GetAlpha() == 1)
-    assert(drawer:GetPoint() == "TOP" and select(3, drawer:GetPoint()) == "BOTTOM")
+    assert(At(drawer, "TOP", calendar, "BOTTOM") and At(tracking, "TOPLEFT", minimap.Frame, "TOPLEFT")
+        and At(calendar, "LEFT", minimap.Header, "RIGHT"))
     env.FlareUI_DrawerButton, ns.DataBar = nil, nil
     drawer:Hide()
 end
@@ -457,10 +472,10 @@ do
     local saved = { db.infoBar.left, db.infoBar.center, db.infoBar.right }
     env.BNGetNumFriends = function() return 2, 1 end
     env.C_BattleNet = { GetFriendAccountInfo = function(i)
-        return { accountName = "Ann" .. i, gameAccountInfo = { isOnline = i == 1, characterName = "Fern", areaName = "Duskwood" } }
+        return { accountName = "Ann" .. i, gameAccountInfo = { isOnline = i == 1, characterName = "Fern", classFilename = "MAGE", characterLevel = 31, areaName = "Duskwood" } }
     end }
     env.C_FriendList = { GetNumOnlineFriends = function() return 1 end, GetNumFriends = function() return 2 end,
-        GetFriendInfoByIndex = function(i) return { connected = i == 2, name = "Bo" .. i, area = "Westfall" } end }
+        GetFriendInfoByIndex = function(i) return { connected = i == 2, name = "Bo" .. i, className = "Magierin", level = 12, area = "Westfall" } end }
     local inGuild = true
     env.IsInGuild = function() return inGuild end
     env.GetNumGuildMembers = function() return 3, 2 end
@@ -470,18 +485,21 @@ do
     minimap:Refresh()
     assert(square:barText("Friends 2") and square:barText("Guild 2"))
     assert(bar.Hovers[1]:IsShown() and bar.Hovers[2]:IsShown() and not bar.Hovers[3])
-    local lines, title = {}, nil
+    local lines, title, colours = {}, nil, {}
+    env.LOCALIZED_CLASS_NAMES_MALE, env.LOCALIZED_CLASS_NAMES_FEMALE = { MAGE = "Magier" }, { MAGE = "Magierin" }
     local tip = env.GameTooltip
     local old = { tip.AddLine, tip.AddDoubleLine }
     tip.AddLine = function(_, text) title = title or text end
-    tip.AddDoubleLine = function(_, left, right) lines[#lines + 1] = left .. "=" .. right end
+    tip.AddDoubleLine = function(_, left, right, r) lines[#lines + 1] = left:gsub("|cffffd100(%d+)|r", "%1") .. "=" .. right; colours[#colours + 1] = r end
     local own = square.ns.OwnGameTooltip
     square.ns.OwnGameTooltip = function() end
     bar.Hovers[1]:RunScript("OnEnter")
-    assert(title == "Friends" and table.concat(lines, ";") == "Ann1 (Fern)=Duskwood;Bo2=Westfall", table.concat(lines, ";"))
+    assert(title == "Friends" and table.concat(lines, ";") == "31 Ann1 (Fern)=Duskwood;12 Bo2=Westfall", table.concat(lines, ";"))
+    local mage = env.RAID_CLASS_COLORS.MAGE.r
+    assert(colours[1] == mage and colours[2] == mage, "friends in their class colour, from the file or the localized name")
     lines, title = {}, nil
     bar.Hovers[2]:RunScript("OnEnter")
-    assert(table.concat(lines, ";") == "Cy1=Loch Modan;Cy3=Loch Modan")
+    assert(table.concat(lines, ";") == "20 Cy1=Loch Modan;20 Cy3=Loch Modan")
     -- right-click on Friends or Guild: everyone online, each with Whisper and Invite; other buttons pass
     do
         assert(bar.Hovers[1].clicks and bar.Hovers[2].clicks, "Friends and Guild take the right button")
@@ -640,6 +658,23 @@ map:SetMaskTexture("Blizzard attempted a mask")
 assert(map.mask:find("Empty", 1, true))
 minimap:SetMapFaded(false)
 assert(map.mask == minimap.SquareMask())
+-- a gathering addon's secure button on the map protects it: a fade asked for in a fight is applied after it
+do
+    map.protected, ui.combat = true, true
+    local mask = map.mask
+    assert(minimap:SetMapFaded(true) and map.mask == mask, "untouched in the fight")
+    ui.combat = false
+    ui:emit("PLAYER_REGEN_ENABLED")
+    assert(map.mask:find("Empty", 1, true), "faded once it ends")
+    ui.combat = true
+    minimap:SetMapFaded(false)
+    minimap:SetMapFaded(true)
+    minimap:SetMapFaded(false)
+    ui.combat = false
+    ui:emit("PLAYER_REGEN_ENABLED")
+    assert(map.mask == minimap.SquareMask(), "the last answer counts")
+    map.protected = nil
+end
 minimap:SetIconsFaded(true)
 assert(map.iconScale == 0)
 minimap:SetIconsFaded(false)
@@ -962,6 +997,17 @@ assert(not finder:IsShown() and not durability:IsShown())
 round.db.durability, round.db.finderEye = false, false
 round.ns.MinimapDurability.Update()
 round.ns.MinimapEye.Update()
+-- Edit Mode's sliders: the icons on the map's edge stand on the screen, so they are placed again as the map changes
+do
+    local placed = 0
+    for _, module in ipairs({ round.ns.MinimapEye, round.ns.MinimapVehicle, round.ns.MinimapDurability }) do
+        assert(module.initialized)
+        local place = module.Place
+        module.Place = function(...) placed = placed + 1 module.Place = place return place(...) end
+    end
+    round.cluster:SetEditModeScale(1.1)
+    assert(placed == 3, "all three follow the map: " .. placed)
+end
 assert(renv.DurabilityFrame:GetAlpha() == 1 and nativeEye:GetAlpha() == 1)
 -- a Shared Media border on the square map: laid out as Thick, at 16 px
 do

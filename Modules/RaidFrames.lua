@@ -178,8 +178,9 @@ end
 -- EVERY SETTING PER RAID SIZE: a raid size keeps only what was changed while it was
 -- picked as Edit Mode's Raid Size (db.sizes[tier][key]); the rest is the shared value, so nobody's frames
 -- change. GetDb() is that view: reads take the size in use (in a raid: the group's; in Edit Mode: the one
--- picked), writes from Edit Mode go to the picked size. These stay one for all sizes: the positions, the
--- main tank frames (their own Edit Mode box), the icons (a table of switches), the size store and flags.
+-- picked), writes from Edit Mode go to the picked size. These stay one for all sizes: the positions (a spot
+-- per size sits in the layout's store: RF.SizeSpot), the main tank frames (their own Edit Mode box), the
+-- icons (a table of switches), the size store and flags.
 RF.SHARED = { enabled = true, layouts = true, tankLayouts = true, sizes = true, mainTanks = true, icons = true,
               barSpacing = true, hidePlayerInRaid = true,
               -- Health / Power Text: one for every size. BarText.lua reads its table raw, which
@@ -1070,10 +1071,122 @@ local function LayoutStore(key, layoutName)
     return ns.LayoutHome(db[key], layoutName)
 end
 
+-- A SPOT PER RAID SIZE: moved with a Raid Size picked, the raid keeps a spot for that size, beside the shared
+-- one in the layout's store (store.small / medium / large). Without one it sits at the shared spot. The main
+-- tanks keep one spot for every size.
+RF.SPOT_TIERS = { "small", "medium", "large" }
+function RF.SizeSpot(store, tier)
+    if not store or tier == "all" then return nil end
+    local own = rawget(store, tier)
+    -- (the home layout's, but not for a layout with a shared spot of its own: that one was placed by hand)
+    if own == nil and rawget(store, "point") == nil then own = store[tier] end
+    return type(own) == "table" and own.point and own or nil
+end
+function RF.HasSizeSpots()
+    local store = LayoutStore("layouts")
+    for _, tier in ipairs(RF.SPOT_TIERS) do
+        if RF.SizeSpot(store, tier) then return true end
+    end
+    return false
+end
+function RF.SaveSpot(_, layoutName, point, x, y)
+    local store = LayoutStore("layouts", layoutName)
+    if not store then return end
+    x, y = math_floor(x + 0.5), math_floor(y + 0.5)
+    local tier = RF.EditingSize() and sampleRaid or "all"
+    if tier ~= "all" then
+        store[tier] = { point = point, x = x, y = y }
+        return
+    end
+    -- All Sizes: every size follows, as with its settings; saving the spot it already has costs the sizes nothing
+    local was = store.point and store or DEFAULT_POSITION
+    if was.point ~= point or (was.x or 0) ~= x or (was.y or 0) ~= y then
+        for _, size in ipairs(RF.SPOT_TIERS) do
+            if store[size] then store[size] = false end
+        end
+    end
+    store.point, store.x, store.y = point, x, y
+end
+
+-- Revert Changes: the rows show whichever Raid Size is picked, so putting them back one by one wrote one size's values
+-- into another. The raid keeps its own copy instead: every size's settings and spots, not the main tanks' (their box has
+-- its own Revert) nor which Raid Size is picked.
+RF.Revert = { SKIP = { enabled = true, layouts = true, tankLayouts = true, mainTanks = true } }
+function RF.Revert.Same(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for key, value in next, a do if not RF.Revert.Same(value, b[key]) then return false end end
+    for key in next, b do if a[key] == nil then return false end end
+    return true
+end
+-- (into the same tables: other code holds them)
+function RF.Revert.Fill(into, from, keep)
+    for key in next, into do
+        if from[key] == nil and not (keep and keep(key)) then into[key] = nil end
+    end
+    for key, value in next, from do
+        if type(value) == "table" and type(rawget(into, key)) == "table" then
+            RF.Revert.Fill(into[key], value)
+        else
+            into[key] = type(value) == "table" and CopyTable(value) or value
+        end
+    end
+end
+function RF.Revert.SkipSetting(key) return RF.Revert.SKIP[key] end
+-- (the main tanks' sizes sit in the same store: "tanks:w")
+function RF.Revert.TankValues(values)
+    local tanks = {}
+    for key, value in next, type(values) == "table" and values or {} do
+        if type(key) == "string" and key:find("^tanks:") then tanks[key] = value end
+    end
+    return tanks
+end
+function RF.Revert.TanksOn()
+    local db = RawDb()
+    return db and db.mainTanks and db.mainTanks.enabled == true or false
+end
+function RF.Revert.save()
+    local copy = { settings = {}, spots = {}, tanksOn = RF.Revert.TanksOn() }
+    for key, value in next, RawDb() or {} do
+        if not RF.Revert.SKIP[key] then copy.settings[key] = type(value) == "table" and CopyTable(value) or value end
+    end
+    for key, value in next, LayoutStore("layouts") or {} do
+        copy.spots[key] = type(value) == "table" and CopyTable(value) or value
+    end
+    if type(copy.spots.values) == "table" then
+        for key in next, RF.Revert.TankValues(copy.spots.values) do copy.spots.values[key] = nil end
+        if next(copy.spots.values) == nil then copy.spots.values = nil end
+    end
+    return copy
+end
+function RF.Revert.restore(copy)
+    local db, store = RawDb(), LayoutStore("layouts")
+    if not (db and store) then return end
+    local tanks = RF.Revert.TankValues(rawget(store, "values"))
+    RF.Revert.Fill(db, copy.settings, RF.Revert.SkipSetting)
+    RF.Revert.Fill(store, copy.spots)
+    if next(tanks) then
+        local values = rawget(store, "values")
+        if type(values) ~= "table" then values = {} store.values = values end
+        for key, value in next, tanks do values[key] = value end
+    end
+    -- (Main Tank Frames is a switch in the raid's own dialog)
+    if RF.Revert.TanksOn() ~= copy.tanksOn then
+        db.mainTanks = db.mainTanks or {}
+        db.mainTanks.enabled = copy.tanksOn
+    end
+    -- (the tiles keep their Health / Power Text picks until this moves)
+    if ns.BarText then ns.BarText.stamp = ns.BarText.stamp + 1 end
+    RF:Refresh()
+    -- (Show Player Frame in a Raid)
+    if ns.UnitFrames and ns.UnitFrames.RefreshPartyHide then ns.UnitFrames:RefreshPartyHide() end
+    if holder then LEM:RefreshFrameSettings(holder) end
+end
+function RF.Revert.same(copy) return RF.Revert.Same(copy, RF.Revert.save()) end
+
 local function ApplyPosition(layoutName)
     if InCombatLockdown() then pendingLayout = true return end
     local store = LayoutStore("layouts", layoutName)
-    local pos = (store and store.point) and store or DEFAULT_POSITION
+    local pos = RF.SizeSpot(store, RF.SizeTier()) or ((store and store.point) and store or DEFAULT_POSITION)
     holder:ClearAllPoints()
     holder:SetPoint(pos.point, UIParent, pos.point, pos.x or 0, pos.y or 0)
     if tankHolder then
@@ -1137,6 +1250,8 @@ local function Refresh()
     for _, f in ipairs(tiles) do PF.SyncTileEvents(f) end
     if InCombatLockdown() then pendingLayout = true return end
     pendingLayout = false
+    -- (the size laid out for now: a raid that grew while Edit Mode was open is no news after it)
+    if not IsEditing() then RF.lastTier = RF.SizeTier() end
     EnsureHeaders()
     LayoutGroups()
     LayoutTanks()
@@ -1284,8 +1399,6 @@ local function BuildSettings()
             Refresh()
         end
     end
-    -- (the Size section's settings per raid size)
-    local sizeGet, sizeSet = get, set
     local Section, settings = K.EditSections()
     Section("Raid", {
         -- a warning above Raid Size: changes made on one size stay there, which players can take for
@@ -1299,7 +1412,7 @@ local function BuildSettings()
           values = { { text = L["All Sizes"], value = "all", isRadio = true },
                      { text = L["Up to 10 Players"], value = "small", isRadio = true }, { text = L["Up to 25 Players"], value = "medium", isRadio = true },
                      { text = L["Up to 40 Players"], value = "large", isRadio = true } },
-          desc = L["Which raids your changes apply to:\n* All Sizes: every raid size\n* A size: only raids of that size, and its sample shows"],
+          desc = L["Which raids your changes apply to:\n* All Sizes: every raid size\n* A size: only raids of that size, and its sample shows. Drag the frames to give it its own position"],
           get = function() return sampleRaid end,
           set = function(_, value)
               sampleRaid = value
@@ -1334,11 +1447,12 @@ local function BuildSettings()
               set("orientation")(layoutName, value)
               if LEM.RefreshOpenSettings then LEM:RefreshOpenSettings() end
           end },
-        -- (between the bars: 0 makes them touch; Gaps migrates old values first)
-        { name = L["Frame Gap"], search = L["Spacing"], kind = LEM.SettingType.Slider, default = d.spacing or 10, minValue = 0, maxValue = 40, valueStep = 1,
+        -- (between the bars: 0 makes them touch; Gaps migrates old values first, a new profile's too: so the default here
+        -- is what it starts with)
+        { name = L["Frame Gap"], search = L["Spacing"], kind = LEM.SettingType.Slider, default = (d.spacing or 10) + 2 * K.INSET, minValue = 0, maxValue = 40, valueStep = 1,
           get = function() Gaps(RawDb()); return get("spacing", 10)() end, set = set("spacing"),
           desc = L["The gap between the bars. 0 makes them touch."] },
-        { name = L["Group Gap"], search = L["Group Spacing"], kind = LEM.SettingType.Slider, default = d.groupSpacing or 10, minValue = 0, maxValue = 60, valueStep = 1,
+        { name = L["Group Gap"], search = L["Group Spacing"], kind = LEM.SettingType.Slider, default = (d.groupSpacing or 10) + 2 * K.INSET, minValue = 0, maxValue = 60, valueStep = 1,
           get = function() Gaps(RawDb()); return get("groupSpacing", 10)() end, set = set("groupSpacing"),
           desc = L["The gap between the groups, measured between the bars."] },
         -- (its least follows the Raid Size picked: RF.PerLineMin, read each time the dialog draws the slider)
@@ -1376,11 +1490,11 @@ local function BuildSettings()
     local frameItems = {
         -- (per Raid Size: RF.SizeValue)
         { name = L["Width"], kind = LEM.SettingType.Slider, default = DEFAULT_W, minValue = 40, maxValue = 200, valueStep = 1,
-          get = sizeGet("width", DEFAULT_W), set = sizeSet("width") },
+          get = get("width", DEFAULT_W), set = set("width") },
         { name = L["Height"], kind = LEM.SettingType.Slider, default = DEFAULT_H, minValue = 20, maxValue = 100, valueStep = 1,
-          get = sizeGet("height", DEFAULT_H), set = sizeSet("height") },
+          get = get("height", DEFAULT_H), set = set("height") },
         { name = L["Power Height"], search = L["Power Bar Height"], kind = LEM.SettingType.Slider, default = d.powerHeight or 4, minValue = 0, maxValue = 15, valueStep = 1,
-          get = sizeGet("powerHeight", 4), set = sizeSet("powerHeight"), formatter = function(value) return value == 0 and _G.OFF or value end },
+          get = get("powerHeight", 4), set = set("powerHeight"), formatter = function(value) return value == 0 and _G.OFF or value end },
         -- the unit frames picker with the Centre slot only, as the party Raid Style
         -- (PartyFrames.lua PF.MidOn); the old Health / Power Text choice converts once
         ns.BarText.Setting({ name = L["Health Text"], bar = "health", unit = "raid", db = RawDb, changed = function() Refresh() end,
@@ -1431,6 +1545,8 @@ local function BuildSettings()
     Section("Behaviour", behaviourItems)
 
     Section("Auras", ns.AuraOrder.With(AuraItems(get, set, d, raidView), get, set))
+    -- (the main tanks follow them)
+    Section("Heal Spots", PF.SpotSettings(get, set))
 
     local iconItems = {}
     local sample = { ctx = raidCtx }   -- the icon switches read the raid settings through it
@@ -1482,8 +1598,11 @@ local function BuildTankSettings()
     local Section, settings = K.EditSections()
     -- a group section and Size, as on the raid frames (the rest of their look follows the raid's)
     Section("Main Tanks", {
+        { name = "|cffaaaaaa" .. L["Text, look and fading follow the raid frames."] .. "|r",
+          kind = LEM.SettingType.Expander, static = true, hideArrow = true,
+          get = function() return true end, set = function() end },
         -- (between the bars, as the raid's Frame Gap: 0 makes them touch)
-        { name = L["Frame Gap"], search = L["Spacing"], kind = LEM.SettingType.Slider, default = 10, minValue = 0, maxValue = 40, valueStep = 1,
+        { name = L["Frame Gap"], search = L["Spacing"], kind = LEM.SettingType.Slider, default = 10 + 2 * K.INSET, minValue = 0, maxValue = 40, valueStep = 1,
           get = function() Gaps(RawDb()); return get("spacing", 10)() end, set = set("spacing"),
           desc = L["The gap between the bars. 0 makes them touch."] },
         { name = L["Tank Targets"], kind = LEM.SettingType.Dropdown, default = "OFF",
@@ -1629,7 +1748,9 @@ function RF:OnGlobalEvent(event)
             RF.ForgetSettings()   -- (the copies hold the last size's values)
             local db = GetDb()
             -- (the first size seen too: at login the group may not be known yet when the frames are laid out)
-            if db and db.sizes and next(db.sizes) then RF.sliceNext = true; Refresh() end
+            -- (Groups per Line under 8: the frame's size and the lines' start follow the raid's size)
+            local wraps = db and Mode() == "group" and (tonumber(db.groupsPerLine) or MAX_GROUPS) < MAX_GROUPS
+            if db and (wraps or db.sizes and next(db.sizes) or RF.HasSizeSpots()) then RF.sliceNext = true; Refresh() end
         end
         -- a loading screen: every tile drawn in full in the pass
         if event == "PLAYER_ENTERING_WORLD" then RF.rosterFull = true end
@@ -1715,6 +1836,21 @@ local function SetLayer(strata, frame, ...)
     end
     return SetLayer(strata, ...)
 end
+-- The Edit Mode boxes that take the mouse, in the same order as the tiles: the party's over the raid's.
+-- They all start on MEDIUM at 1000, but a frame's new strata sends its box down with it, so the party's is
+-- lifted again. The raid's go on the raid's own strata: under the party's box and its pets' and targets'.
+local BOX_LEVEL = 1000
+function RF.StackBoxes()
+    local boxes = LEM.frameSelections
+    if type(boxes) ~= "table" then return end
+    for name, strata in pairs({ FlareUI_Party = "MEDIUM", FlareUI_Raid = "LOW", FlareUI_RaidTanks = "LOW" }) do
+        local box = _G[name] and boxes[_G[name]]
+        if box then
+            box:SetFrameStrata(strata)
+            box:SetFrameLevel(BOX_LEVEL)
+        end
+    end
+end
 local function StackGroupFrames()
     -- (in a fight, such as leaving Edit Mode in one: once it ends)
     if InCombatLockdown() then RF.stackPending = true return end
@@ -1728,6 +1864,7 @@ local function StackGroupFrames()
             SetLayer(wanted, frame)
         end
     end
+    RF.StackBoxes()
 end
 RF.StackGroupFrames = StackGroupFrames   -- (for the fight's end, handled above)
 
@@ -1817,8 +1954,10 @@ function RF:Build()
     -- (reported, not raised: raising here left Blizzard's raid frames up and ours without their events)
     if not ok then geterrorhandler()(err) end
 
-    LEM:AddFrame(holder, Mover("layouts"), DEFAULT_POSITION, holder.editModeName)
+    LEM:AddFrame(holder, RF.SaveSpot, DEFAULT_POSITION, holder.editModeName)
     LEM:AddFrameSettings(holder, function() return BuildSettings() end)
+    LEM.revertState = LEM.revertState or {}
+    LEM.revertState[holder] = RF.Revert
     LEM:AddFrame(tankHolder, Mover("tankLayouts"), TANK_DEFAULT_POSITION, tankHolder.editModeName)
     LEM:AddFrameSettings(tankHolder, function() return BuildTankSettings() end)
     HideBlizzardRaid()

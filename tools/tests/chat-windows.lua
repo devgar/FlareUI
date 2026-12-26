@@ -31,7 +31,11 @@ env.time = function() return 1000 end
 env.TimeUtil = { BetterDate = function(format, at) return os.date("!" .. format, at) end }
 env.Constants = { ChatFrameConstants = { MaxChatWindows = 3 } }
 env.canaccessvalue = function() return true end
-env.canaccessallvalues, env.canaccesstable = env.canaccessvalue, env.canaccessvalue
+env.canaccesstable = env.canaccessvalue
+env.canaccessallvalues = function(...)
+    for i = 1, select("#", ...) do if not env.canaccessvalue((select(i, ...))) then return false end end
+    return true
+end
 env.IsInInstance = function() return false, "none" end
 env.IsInGuild = function() return true end
 env.IsInGroup = function(category) return category == env.LE_PARTY_CATEGORY_HOME end
@@ -240,10 +244,6 @@ local ns = {
     GetFontPath = function(face) return "Fonts/" .. face end,
     SetFont = function(widget, ...) widget:SetFont(...) end,
     ApplyShadow = noop,
-    CyrillicPick = function(text, path)
-        if text:find("[\208\209]") then return "Cyrillic/" .. path end
-        return path
-    end,
     BorderEdgeSize = function(_, size) return size end,
     CopyStrata = function(widget, reference) widget:SetFrameStrata(reference:GetFrameStrata()) end,
     BronzeIcon = { Apply = function(icon, file) icon:SetTexture(file) end, Paint = noop },
@@ -375,6 +375,22 @@ do
         "the menu points to the middle-click")
     trade.isTemporary, trade.chatType, trade.chatTarget, trade.privateMessageList, trade.poppedIn = nil, nil, nil, nil, nil
     env.canaccessvalue, env.canaccesstable = access, accessTable
+end
+-- a tab bar whose place the game hides: the boxes go, nothing errors, and they come back with it
+do
+    local access, left, width = env.canaccessvalue, bar.GetLeft, bar.GetWidth
+    env.canaccessvalue = function(v) return v ~= "SECRET" end
+    bar.GetLeft, bar.GetWidth = function() return "SECRET" end, function() return "SECRET" end
+    bar.GetRight = bar.GetLeft
+    chat:UpdateCustomTabs(general, db)
+    chat.SyncTabHits()
+    ui:flushTimers()
+    assert(not hits:IsShown(), "no box where the place can't be read")
+    bar.GetRight = nil
+    bar.GetLeft, bar.GetWidth, env.canaccessvalue = left, width, access
+    chat.SyncTabHits()
+    ui:flushTimers()
+    assert(hits:IsShown())
 end
 -- a line under the pointer doesn't start fading again on a refresh
 general.FlareUI_LinesHeld = true
@@ -649,6 +665,82 @@ volume:Click()
 assert(cv.Sound_MasterVolume == "0" and volume.FlareUI_Icon:GetTexture():find("Mute", 1, true))
 volume:Click()
 assert(tonumber(cv.Sound_MasterVolume) == 0.6)
+-- muted on one window's button, brought back on another's: the volume it had, never full
+do
+    volume:Click()
+    assert(combat.FlareUI_VolumeBtn):Click()
+    assert(tonumber(cv.Sound_MasterVolume) == 0.6, "another window's button brings the same volume back")
+end
+-- right-click: the five volumes, from the chat's button (the Data Bar's opens the same)
+do
+    cv.Sound_MusicVolume, cv.Sound_SFXVolume, cv.Sound_AmbienceVolume, cv.Sound_DialogVolume = "0.55", "1", "0.3", "0"
+    cv.Sound_EnableMusic = "0"
+    assert(#env.GameTooltip.lines == 2, "the tooltip: the volume, and what the clicks do")
+    local master = cv.Sound_MasterVolume
+    local devices, restarts = { "System Default", "Speakers" }, 0
+    cv.Sound_OutputDriverIndex = "0"
+    env.Sound_GameSystem_GetNumOutputDrivers = function() return #devices end
+    env.Sound_GameSystem_GetOutputDriverNameByIndex = function(index) return devices[index + 1] end
+    env.Sound_GameSystem_RestartSoundSystem = function() restarts = restarts + 1 end
+    volume:RunScript("OnClick", "RightButton")
+    local panel = assert(env.FlareUI_VolumePanel)
+    assert(panel:IsShown() and #panel.rows == 5 and cv.Sound_MasterVolume == master, "opens, mutes nothing")
+    assert(not env.GameTooltip:IsShown(), "the tooltip makes way")
+    local rows = panel.rows
+    assert(rows[1].slider:GetValue() == 60 and rows[2].slider:GetValue() == 55 and rows[5].slider:GetValue() == 0)
+    assert(rows[1].value:GetText() == "60%" and rows[2].value:GetText() == "Off", "a sound switched off says so")
+    assert(cv.Sound_EnableMusic == "0" and cv.Sound_MusicVolume == "0.55", "opening changes nothing")
+    rows[3].slider:SetValue(41)
+    assert(tonumber(cv.Sound_SFXVolume) == 0.41 and rows[3].value:GetText() == "41%", "one step is 1%")
+    rows[2].slider:SetValue(56)
+    assert(cv.Sound_EnableMusic == "1" and tonumber(cv.Sound_MusicVolume) == 0.56 and rows[2].value:GetText() == "56%", "raised: on again")
+    rows[4]:RunScript("OnMouseWheel", 1)
+    assert(tonumber(cv.Sound_AmbienceVolume) == 0.35)
+    rows[5]:RunScript("OnMouseWheel", -1)
+    assert(tonumber(cv.Sound_DialogVolume) == 0, "stops at the ends")
+    -- changed elsewhere (the button's wheel, the game's options): it follows
+    env.C_CVar.SetCVar("Sound_MasterVolume", 0.25)
+    assert(rows[1].slider:GetValue() == 25)
+    env.C_CVar.SetCVar("Sound_MasterVolume", master)
+    -- the sound's device: the game's list as it is now, a pick restarts the sound, the same one again does nothing
+    local menu = panel.output.menu
+    local function Devices()
+        local radios = {}
+        menu.menuBuilder(menu, { CreateRadio = function(_, text, isOn, pick) radios[#radios + 1] = { text = text, isOn = isOn, pick = pick } end })
+        return radios
+    end
+    devices[3] = "Headset"
+    local radios = Devices()
+    assert(#radios == 3 and radios[1].text == "System Default" and radios[3].text == "Headset")
+    assert(radios[1].isOn() and not radios[3].isOn())
+    radios[3].pick()
+    assert(tonumber(cv.Sound_OutputDriverIndex) == 2 and restarts == 1 and radios[3].isOn())
+    radios[3].pick()
+    assert(restarts == 1, "already on it")
+    -- its open list reaches past the panel: a click there isn't one outside
+    menu.menu = env.CreateFrame("Frame")
+    menu.menu.mouseOver = true
+    panel:RunScript("OnEvent", "GLOBAL_MOUSE_DOWN", "LeftButton")
+    assert(panel:IsShown())
+    menu.menu = nil
+    -- a click on it or on its button leaves it; anywhere else closes it
+    panel.mouseOver = true
+    panel:RunScript("OnEvent", "GLOBAL_MOUSE_DOWN", "LeftButton")
+    panel.mouseOver, volume.mouseOver = nil, true
+    panel:RunScript("OnEvent", "GLOBAL_MOUSE_DOWN", "RightButton")
+    assert(panel:IsShown())
+    volume:RunScript("OnClick", "RightButton")
+    assert(not panel:IsShown(), "a second right-click closes it")
+    volume:RunScript("OnClick", "RightButton")
+    volume.mouseOver = nil
+    panel:RunScript("OnEvent", "GLOBAL_MOUSE_DOWN", "LeftButton")
+    assert(not panel:IsShown())
+    local pad = ns.IsGamepadUI
+    ns.IsGamepadUI = function() return true end
+    volume:RunScript("OnClick", "RightButton")
+    assert(not panel:IsShown(), "not in the Gamepad UI")
+    ns.IsGamepadUI = pad
+end
 volume:RunScript("OnLeave")
 assert(not env.GameTooltip:IsShown())
 
@@ -664,7 +756,7 @@ assert(not sample.Copy:IsShown() and sample.Edit:GetPoint() == "TOPLEFT")
 -- a hovered settings row previews before it's picked, on a copy: the saved table stays as it is
 ns.SettingsPreview = { activeSpec = { key = "ch.copyButton", path = "chat.copyButton", value = true } }
 chat.DrawSample(sample)
-assert(sample.Copy:IsShown() and db.copyButton == false, "hovered Copy Chat Button: the icon, nothing saved")
+assert(sample.Copy:IsShown() and db.copyButton == false, "hovered Copy Icon in Each Window: the icon, nothing saved")
 local names = chat.SampleDb(db, { key = "ch.names", value = "npc,level" })
 assert(names ~= db and names.formatNPC == true and names.showLevel == true and names.formatPlayer == false)
 assert(chat.SampleDb(db, { key = "ch.channelNames", value = "number" }).shortChannels == true)
@@ -684,6 +776,31 @@ copy.box:RunScript("OnTextChanged", true)
 assert(copy.box:GetText() == "Hello [Linen Cloth]")
 copy.box:RunScript("OnEscapePressed")
 assert(not copy:IsShown() and not copy.box:HasFocus())
+-- Header Buttons > Copy Chat: off until ticked, takes a slot of its own, and copies the window whose header it is on
+do
+    chat:StyleHeaderButtons()
+    assert(not env.FlareUI_ChatCopyHeader, "off: never made")
+    db.copyHeader = true
+    chat:StyleHeaderButtons()
+    local btn = assert(env.FlareUI_ChatCopyHeader)
+    assert(btn:IsShown() and btn.FlareUI_Icon:GetTexture():find("ChatCopy", 1, true))
+    local owner
+    for _, cf in ipairs({ general, combat, trade }) do
+        if cf.FlareUI_Skin == btn:GetParent() then owner = cf end
+    end
+    assert(owner, "on a window's header")
+    local real, asked = chat.ShowCopyChat, nil
+    chat.ShowCopyChat = function(_, cf) asked = cf end
+    btn:Click()
+    chat.ShowCopyChat = real
+    assert(asked == owner)
+    chat.DrawSample(sample)
+    assert(sample.Window.Buttons.copy:IsShown() and not sample.Copy:IsShown(), "apart from the note icon's switch")
+    db.copyHeader = false
+    chat:StyleHeaderButtons()
+    chat.DrawSample(sample)
+    assert(not btn:IsShown() and not sample.Window.Buttons.copy:IsShown())
+end
 
 -- Real message hooks light hidden tabs, and context menus update the same settings as the dock.
 db.copyButton = true
@@ -850,14 +967,23 @@ ns.DamageMeter = {
     end,
 }
 chat:RefreshMeterTab()
+db.copyHeader = true
+chat:StyleHeaderButtons()
+assert(env.FlareUI_ChatCopyHeader:IsShown())
 assert(bar.meterButton:IsShown() and bar.meterButton.Text:GetText() == "Meter")
 bar.meterButton:Click()
 assert(chat:MeterTabActive() and general.FontStringContainer:GetAlpha() == 0 and not general.FlareUI_CopyButton:IsShown())
+assert(not env.FlareUI_ChatCopyHeader:IsShown(), "the header's copy button goes too: the chat it would copy is hidden")
 general:AddMessage("Hidden under meter", 1, 0.7, 0.8, 2, nil, nil, "CHAT_MSG_PARTY")
 ui:flushTimers()
 assert(bar.buttons[1].isUnread and bar.buttons[1].FlareUI_UnreadGlow:IsShown())
+chat:StyleChatFrame(general, db)
+assert(general.ScrollToBottomButton:GetAlpha() == 0, "styled again under the meter: the scroll arrow stays hidden")
 chat:SelectMeterTab(false)
 assert(general.FontStringContainer:GetAlpha() == 1 and general.FlareUI_CopyButton:IsShown())
+assert(env.FlareUI_ChatCopyHeader:IsShown(), "and comes back with the chat")
+db.copyHeader = false
+chat:StyleHeaderButtons()
 -- Keep Messages Shown: the lines ignore the window's fade; off again, they follow it
 function Widget:SetIgnoreParentAlpha(value) self.ignoreParentAlpha = value end
 db.keepMessages = true
@@ -1123,7 +1249,7 @@ do
     local passes, real = 0, chat.ApplyWindowFades
     chat.ApplyWindowFades = function() passes = passes + 1 return false end
     ui.time = 600
-    chat.windowHolds.dock = 602
+    chat.windowHolds.dock, chat.windowsChanged = 602, nil
     chat.StartWindowTicker()
     local ticker = chat.windowTicker
     local tick = ticker:GetScript("OnUpdate")
@@ -1155,6 +1281,31 @@ do
     chat.ApplyWindowFades = real
     chat:FadeApply(1)
 end
+-- While a popped-out window holds itself up, the docked windows still follow the shared reasons and their own
+do
+    chat.holdUntil = 0
+    for key in pairs(chat.windowHolds) do chat.windowHolds[key] = nil end
+    ui.time = 700
+    chat:ShowChatFrame(popup, db)
+    chat.windowHolds[popup] = 900
+    local ticker = chat.windowTicker
+    local function Pass(ruled)
+        assert(chat.FadeHold(ruled, false))
+        chat:FadeApply(1)
+        for _ = 1, 60 do ticker:GetScript("OnUpdate")(ticker, 0.06) end
+        assert(popup:GetAlpha() == 1)
+        return trade:GetAlpha()
+    end
+    assert(math.abs(Pass(false) - 0.2) < 0.001, "the dock faded alone")
+    assert(Pass(true) == 1, "a ticked condition brings the dock back")
+    ui.time = 750
+    assert(math.abs(Pass(false) - 0.2) < 0.001, "the condition over: the dock fades again")
+    chat:ShowChatFrame(general, db)
+    assert(Pass(false) == 1, "a new line brings the dock back")
+    ui.time = 800
+    assert(math.abs(Pass(false) - 0.2) < 0.001, "its hold over, seen by the fader first: it fades")
+    chat.windowHolds[popup] = nil
+end
 -- Spoken language: Blizzard's menu sets the default box only; the other boxes follow it
 do
     local box1, box2, box3 = general.editBox, combat.editBox, trade.editBox
@@ -1169,5 +1320,104 @@ do
     instance = false
     env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusGained", box3)
     assert(box3.languageID == 7 and box2.language == "Common", "a box gaining focus catches up")
+end
+-- Show/Hide Chat, the key: every window goes, whatever else wants it up, and comes back
+do
+    ui.gamepad, visibility = false, "on"
+    local Peek = chat.Typing
+    local typing = false
+    chat.Typing = function() return typing end
+    local watched = function(seconds) chat.keyWatcher:GetScript("OnUpdate")(chat.keyWatcher, seconds) end
+    assert(env.BINDING_NAME_FLAREUI_CHAT == "Show/Hide Chat")
+    chat.windowsChanged = true
+    chat:FadeApply(1)
+    local before = general:GetAlpha()
+    assert(before > 0)
+    db.keepMessages = true
+    env.FlareUI_ToggleChat()
+    assert(general:GetAlpha() == 0 and trade:GetAlpha() == 0 and popup:GetAlpha() == 0, "every window hidden")
+    assert(not general.FontStringContainer or not general.FontStringContainer.FlareUI_KeepMessages, "its kept lines too")
+    chat:ShowChatFrame(general, db)
+    chat.windowsChanged = true
+    chat:FadeApply(1)
+    general:SetAlpha(0.7)
+    assert(general:GetAlpha() == 0, "a new line, the fader or Blizzard don't bring it back")
+    typing = true
+    watched(0.1)
+    assert(general:GetAlpha() > 0, "typing shows it")
+    typing = false
+    watched(0.1)
+    assert(general:GetAlpha() == 0, "and it goes again after")
+    env.FlareUI_ToggleChat()
+    assert(general:GetAlpha() > 0 and trade:GetAlpha() > 0 and not chat.keyWatcher:IsShown(), "the key again: back")
+    db.keepMessages = false
+    db.enabled = false
+    env.FlareUI_ToggleChat()
+    assert(not chat.keyHidden, "nothing with the chat module off")
+    db.enabled = true
+    chat.Typing = Peek
+end
+-- the layer notice and the Battle.net toast: over the chat's top, and past an edit box that is up there
+do
+    local position, was, anchored = db.editBoxPosition, env.ChatFrame1EditBox, {}
+    env.ChatFrame1EditBox = env.ChatFrame1EditBox or env.ChatFrame1.editBox
+    env.ChatFrame1EditBox:SetHeight(32)
+    db.editBoxPosition = "below"
+    assert(chat.NoticeLift() == 0)
+    db.editBoxPosition = "above"
+    local lift = chat.NoticeLift()
+    assert(lift == chat.EDIT_BOX_GAP + 32 - 2 * chat.EditBoxEdgeIn(db) and lift > 0)
+    -- the game hides the box's size: Blizzard's own height, no error
+    do
+        local eb, readable = env.ChatFrame1EditBox, env.canaccessvalue
+        local hidden = {}
+        eb.GetHeight = function() return hidden end
+        env.canaccessvalue = function(value) return value ~= hidden end
+        assert(chat.NoticeLift() == lift, "a height it can't read")
+        eb.GetHeight, env.canaccessvalue = nil, readable
+    end
+    local toast = env.BNToastFrame
+    env.BNToastFrame = { FlareUI_Place = function() anchored[#anchored + 1] = true end }
+    chat:StyleEditBox(env.ChatFrame1, db)
+    assert(#anchored == 1, "placed again with the box")
+    env.BNToastFrame, env.ChatFrame1EditBox, db.editBoxPosition = toast, was, position
+end
+-- Customize Blizzard Toasts: Chat hands the toasts to the movers' box, and keeps voice chat's speakers above the chat
+do
+    local names = { "ShardTransferImminentFrame", "BNToastFrame", "ChatAlertFrame" }
+    local old, toasts = {}, {}
+    for _, name in ipairs(names) do old[name] = env[name] end
+    for _, name in ipairs(names) do toasts[name] = env.CreateFrame("Frame", name, env.UIParent) end
+    local notice, friend, alerts = toasts.ShardTransferImminentFrame, toasts.BNToastFrame, toasts.ChatAlertFrame
+    local speaker = env.CreateFrame("Frame", nil, env.UIParent)
+    alerts.UpdateAnchors = function() end
+    alerts.alertFrameSubSystems = { { anchorFrame = friend }, { anchorFrame = speaker } }
+    local held, stacks = false, 0
+    ns.Movers = {
+        HoldsToast = function(frame) return held and frame == friend end,
+        StackToasts = function() if held then stacks = stacks + 1 end return held end,
+        PlaceChatToasts = function() return held end,
+    }
+    chat:SetupImprovements()
+    chat:Apply(db)
+    local skin = env.ChatFrame1.FlareUI_Skin
+    assert(select(2, notice:GetPoint()) == skin and select(2, friend:GetPoint()) == skin, "off: above the chat, as ever")
+    held = true
+    for _, frame in ipairs({ notice, friend, speaker }) do
+        frame:ClearAllPoints()
+        frame:SetPoint("CENTER", env.UIParent, "CENTER", 5, 5)
+    end
+    assert(stacks >= 2, "each placement by Blizzard goes to the box")
+    stacks = 0
+    alerts:UpdateAnchors()
+    assert(friend:GetPoint() == "CENTER", "Chat leaves the toast alone")
+    assert(select(2, speaker:GetPoint()) == alerts and stacks == 1, "a speaker starts at the chat, past the held toast")
+    chat.PlaceNotices()
+    assert(notice:GetPoint() == "CENTER")
+    held = false
+    chat.PlaceNotices()
+    assert(select(2, notice:GetPoint()) == skin)
+    ns.Movers = nil
+    for _, name in ipairs(names) do env[name] = old[name] end
 end
 print("PASS: chat window styling, dock tabs, edit box history, previews and independent fading")

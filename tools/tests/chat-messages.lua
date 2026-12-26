@@ -171,6 +171,18 @@ setfenv(assert(loadfile("Compat.lua")), env)("FlareUI", ns)
 setfenv(assert(loadfile("Modules/Chat.lua")), env)("FlareUI", ns)
 local chat = ns.Chat
 assert(ns.modules.Chat == chat and chat:ShouldLoad())
+-- a shared sound once saved without its name plays nothing: each kind's default again
+do
+    local chatDb = ns.db.profile.chat
+    local whisper, guild = chatDb.whisperSound, chatDb.guildSound
+    chatDb.whisperSound, chatDb.guildSound = "lsm", "lsm"
+    chat:ShouldLoad()
+    assert(chatDb.whisperSound == "whisper" and chatDb.guildSound == "off")
+    chatDb.whisperSound, chatDb.guildSound = "lsm:Bell", guild
+    chat:ShouldLoad()
+    assert(chatDb.whisperSound == "lsm:Bell", "a named one stays")
+    chatDb.whisperSound = whisper
+end
 chat:SetupImprovements()
 chat:SetupImprovements()
 
@@ -229,6 +241,9 @@ assert(add(guild, "|Hchannel:GUILD|h[Guild]|h hey", "GUILD") == "|Hchannel:GUILD
 profile.formatNPC, profile.whisperMarkers = true, true
 assert(add(general, "Guard says: move along", "MONSTER_SAY", { [2] = "Guard" })
     == "|cffFFB033[Guard]|r move along")
+local npcStamp = os.date("!" .. timestamps, now)
+assert(add(general, npcStamp .. "Guard says: halt", "MONSTER_SAY", { [2] = "Guard" })
+    == npcStamp .. "|cffFFB033[Guard]|r halt", "behind Blizzard's timestamp too")
 assert(add(general, "An unknown NPC says: hi", "MONSTER_SAY", { [2] = secret })
     == "An unknown NPC says: hi")
 local ally = " |A:alliance:12:12|a"

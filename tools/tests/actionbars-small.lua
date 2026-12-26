@@ -325,7 +325,7 @@ assert(not stance:IsShown() and not pet:IsShown() and not possess:IsShown())
 assert(pet.actionButtons == petBar.actionButtons, "Fading reads Blizzard's own list")
 assert(#LEM.frames == 14 and LEM.frames[11].name == "Stance Bar (Blizzard)" and LEM.frames[12].name == "Pet Bar")
 assert(LEM.frames[14].name == "Totem Bar" and #LEM.settings[OB.Holder("totem")] == 2, "Orientation and Growth; Visibility adds its Scale and Fading")
-assert(LEM.frames[12].moved == OB.OnBarMoved and LEM.pinnable[pet] == true)
+assert(LEM.frames[12].moved == SB.OnMoved and LEM.pinnable[pet] == true)
 local rows = LEM.settings[possess]
 assert(#rows == 5 and rows[1].section == "Size" and rows[3].maxValue == 2, "possess: two rows at most")
 assert(LEM.settings[pet][3].maxValue == 4)
@@ -482,6 +482,7 @@ ui.combat = false
 
 -- 5. Edit Mode shows every bar to be placed; Hide Bars hides one for good, even there
 assert(not pet.slots[1].previewArt:IsShown(), "no preview outside Edit Mode")
+for _, bar in ipairs({ stanceBar, petBar, possessBar }) do for _, b in ipairs(bar.actionButtons) do b:Hide() end end
 LEM.cbs.enter()
 assert(stance.drivers.visibility == "show" and pet.drivers.visibility == "show" and possess.drivers.visibility == "show")
 -- Edit Mode previews every slot, petless or not: Blizzard's slot and a bronze frame, under the buttons
@@ -489,6 +490,37 @@ for i = 1, 10 do assert(pet.slots[i].previewArt:IsShown() and pet.slots[i].previ
 assert(pet.slots[3].previewArt:GetParent() == pet.grid and pet.slots[3].previewArt:GetAtlas() == "ui-hud-actionbar-iconframe-slot")
 assert(tinted[pet.slots[3].previewFrame] and stance.slots[4].previewArt:IsShown() and not stance.slots[5].previewArt:IsShown(), "as many as its forms")
 assert(possess.slots[2].previewFrame:IsShown() and totem.slots[1] == nil)
+-- the frame sits as Blizzard's does on a small button: 35 px from the top left corner (pro100tom 12-23)
+do
+    local frame = pet.slots[3].previewFrame
+    local point, rel, relPoint, x, y = frame:GetPoint()
+    assert(point == "TOPLEFT" and rel == pet.slots[3] and (relPoint or point) == "TOPLEFT" and (x or 0) == 0 and (y or 0) == 0)
+    assert(frame:GetWidth() == 35 and frame:GetHeight() == 35)
+end
+-- a shown button draws its own frame: no preview under it (pro100tom 12-23, a double border)
+env.PetActionButton3:Show()
+SB.UpdatePreview(SB.BY_KEY.pet)
+assert(not pet.slots[3].previewArt:IsShown() and not pet.slots[3].previewFrame:IsShown() and pet.slots[4].previewFrame:IsShown())
+env.PetActionButton3:Hide()
+SB.UpdatePreview(SB.BY_KEY.pet)
+assert(pet.slots[3].previewFrame:IsShown(), "back with the button gone")
+-- Blizzard's checkboxes in the Edit Mode window: unticked, a bar shows only when it would in play
+do
+    local ticks = { [4] = true, [5] = false, [6] = true }
+    env.Enum.EditModeAccountSetting = { ShowStanceBar = 4, ShowPetActionBar = 5, ShowPossessActionBar = 6 }
+    env.EditModeManagerFrame = { accountSettings = {}, GetAccountSettingValueBool = function(_, key) return ticks[key] end,
+        OnAccountSettingChanged = function(_, key, on) ticks[key] = on end }
+    env._G.EditModeManagerFrame = env.EditModeManagerFrame
+    SB.WatchTicks()
+    SB.WatchTicks()
+    env.EditModeManagerFrame:OnAccountSettingChanged(6, false)
+    assert(pet.drivers.visibility == SB.BY_KEY.pet.driver and possess.drivers.visibility == SB.BY_KEY.possess.driver, "unticked")
+    assert(stance.drivers.visibility == "show", "ticked")
+    env.EditModeManagerFrame:OnAccountSettingChanged(5, true)
+    env.EditModeManagerFrame:OnAccountSettingChanged(6, true)
+    assert(pet.drivers.visibility == "show" and possess.drivers.visibility == "show", "ticked again")
+    env.EditModeManagerFrame, env._G.EditModeManagerFrame, env.Enum.EditModeAccountSetting = nil, nil, nil
+end
 visibility.hides.hidePetBar = true
 OB.UpdateVisibilityAll()
 assert(pet.drivers.visibility == "hide" and possess.drivers.visibility == "show")
@@ -531,6 +563,44 @@ assert(select(1, stance:GetPoint(1)) == "LEFT")
 growth.set(nil, "CENTRE")
 assert(store.stance.growth == nil and select(2, stance:GetPoint(1)) == env.UIParent)
 for _, row in ipairs(LEM.settings[pet]) do assert(row.name ~= "Growth", "the pet bar has no Growth") end
+-- (AB-1) Edit Mode reports where the bar itself stands, forms and all: a drag, or Growth picked, leaves it there
+do
+    local def, s = SB.BY_KEY.stance, store.stance
+    local kept = { point = s.point, x = s.x, y = s.y, growth = s.growth, horizontal = s.horizontal }
+    -- the bar's middle on screen, worked out from its saved box
+    local function Middle()
+        local scale = (s.size or 100) / 100
+        local w, h = SB.GridSize(s, SB.Count(def))
+        local bw, bh = SB.GridSize(s, def.buttons)
+        local edge = SB.GrowthEdge(s)
+        if not edge then bw, bh = w, h end
+        local sx = s.point:find("LEFT") and 0 or s.point:find("RIGHT") and 1000 or 500
+        local sy = s.point:find("BOTTOM") and 0 or s.point:find("TOP") and 800 or 400
+        local px = s.point:find("LEFT") and 1 or s.point:find("RIGHT") and -1 or 0
+        local py = s.point:find("BOTTOM") and 1 or s.point:find("TOP") and -1 or 0
+        local cx, cy = sx + s.x + px * bw * scale / 2, sy + s.y + py * bh * scale / 2
+        if edge == "LEFT" then cx = cx - (bw - w) * scale / 2 elseif edge == "RIGHT" then cx = cx + (bw - w) * scale / 2 end
+        if edge == "BOTTOM" then cy = cy - (bh - h) * scale / 2 elseif edge == "TOP" then cy = cy + (bh - h) * scale / 2 end
+        return cx, cy
+    end
+    for _, horizontal in ipairs({ true, false }) do
+        for _, point in ipairs({ "CENTER", "BOTTOMLEFT", "TOPRIGHT", "RIGHT", "BOTTOM" }) do
+            s.horizontal, s.growth, s.point, s.x, s.y = horizontal, nil, point, 10, 20
+            local x, y = Middle()
+            for _, value in ipairs({ "FORWARD", "BACK", "CENTRE", "BACK", "FORWARD" }) do
+                SB.SetGrowth(def, value)
+                local nx, ny = Middle()
+                assert(math.abs(nx - x) < 0.01 and math.abs(ny - y) < 0.01, point .. " " .. value .. ": the bar moved")
+            end
+            -- dropped at a spot: the bar stands on that spot
+            SB.OnMoved(stance, "Modern", "CENTER", 0, 0)
+            local mx, my = Middle()
+            assert(math.abs(mx - 500) < 0.51 and math.abs(my - 400) < 0.51, "dropped in the middle: " .. mx .. "," .. my)
+        end
+    end
+    for _, key in ipairs({ "point", "x", "y", "growth", "horizontal" }) do s[key] = kept[key] end
+    SB.Layout(def)
+end
 stanceRows[1].set(nil, "v")
 
 -- 7. Moved and pinned to bar 1: kept per layout, laid out against it

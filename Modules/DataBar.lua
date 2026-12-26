@@ -27,7 +27,7 @@ local LEM = LibStub("FlareEditMode")
 --------------------------------------------------
 DB.SIDES = { "left", "center", "right" }
 -- every item, in the dropdowns' order
-DB.ITEMS = { "micro", "zone", "clock", "professions", "hearthstone", "gold", "bags", "durability", "ammo", "shards",
+DB.ITEMS = { "micro", "zone", "clock", "professions", "secondary", "weapons", "hearthstone", "gold", "bags", "durability", "equipment", "spec", "ammo", "shards",
     "fps", "latency", "coords", "coordsSimple", "xp", "reputation", "friends", "guild", "volume" }
 DB.DEFAULT_BORDER = "FlareUI Thick"
 local C = {
@@ -157,11 +157,17 @@ DB.MICRO = {
     { button = "MainMenuMicroButton", label = _G.MAINMENU_BUTTON or "Game Menu", art = "GameMenu", drawn = 47, down = 2,
         press = function() DB.ToggleGameMenu() end },
 }
+-- a click that can't work in a fight says so, in the game's own words; true while in one
+function DB.Refused()
+    if not InCombatLockdown() then return false end
+    if UIErrorsFrame and ERR_NOT_IN_COMBAT then UIErrorsFrame:AddMessage(ERR_NOT_IN_COMBAT, 1, 0.1, 0.1) end
+    return true
+end
 -- Blizzard's Game Menu button only works with the pointer on that very button. ShowUIPanel hands the work to
 -- Blizzard's own secure code, so the menu opened here is as good as Escape's. Not in a fight: refused there.
 function DB.ToggleGameMenu()
     local menu = _G.GameMenuFrame
-    if not menu or InCombatLockdown() then return end
+    if not menu or DB.Refused() then return end
     if menu:IsShown() then
         PlaySound(SOUNDKIT.IG_MAINMENU_QUIT)
         HideUIPanel(menu)
@@ -238,7 +244,8 @@ UNITS.clock = { {
     end,
 } }
 
--- professions: your two main ones, each with a thin line for the skill. Pointing at one lists them all.
+-- professions: your two main ones, and Secondary Professions (Cooking, Fishing, First Aid, a rogue's
+-- Lockpicking and a mage's Comprehension), each with a thin line for the skill. Pointing at one lists them all.
 local function Profession(index)
     if not index then return nil end
     local name, _, rank, max, spells, offset = GetProfessionInfo(index)
@@ -251,6 +258,10 @@ local function ProfessionTip()
     for i = 1, 7 do
         local p = Profession(list[i])
         if p then GameTooltip:AddDoubleLine(p.name, p.rank .. " / " .. p.max, 1, 1, 1, 1, 1, 1) end
+    end
+    for _, line in ipairs(DB.CLASS_LINES) do
+        local s = DB.WeaponSkill(line)
+        if s then GameTooltip:AddDoubleLine(s.name, s.rank .. " / " .. s.max, 1, 1, 1, 1, 1, 1) end
     end
 end
 -- a crafting profession opens its own window; a gathering one has none, so it opens the professions window
@@ -265,23 +276,108 @@ local function ProfessionClicks(slot)
     end
     return clicks
 end
-UNITS.professions = {}
-for slot = 1, 2 do
-    UNITS.professions[slot] = {
+-- how far along a skill is; mastered: nil, no line. (75 of 75 keeps its full line: a trainer can take it further)
+local function SkillShare(rank, max)
+    if max >= C.SKILL_CAP and rank >= max then return nil end
+    return max > 0 and math_min(1, rank / max) or 0
+end
+-- (slot: its place in what GetProfessions gives: the two main ones, First Aid, Fishing, Cooking)
+local function ProfessionUnit(slot)
+    return {
         text = function()
             local p = Profession((select(slot, GetProfessions())))
             return p and p.name or nil
         end,
         skill = function()
             local p = Profession((select(slot, GetProfessions())))
-            if not p then return nil end
-            -- mastered: no line. (75 of 75 keeps its full line: a trainer can take it further)
-            if p.max >= C.SKILL_CAP and p.rank >= p.max then return nil end
-            return p.max > 0 and math_min(1, p.rank / p.max) or 0
+            return p and SkillShare(p.rank, p.max) or nil
         end,
         events = { "SKILL_LINES_CHANGED", "SPELLS_CHANGED" }, reclick = true,
         tip = ProfessionTip,
         clicks = function() return ProfessionClicks(slot) end,
+    }
+end
+UNITS.professions = { ProfessionUnit(1), ProfessionUnit(2) }
+UNITS.secondary = { ProfessionUnit(5), ProfessionUnit(4), ProfessionUnit(3) }   -- (in the professions window's order)
+
+-- weapon skills: the ones for the weapons you hold (main hand, off hand, ranged; the same skill once), with the
+-- thin line. Pointing at one lists every weapon skill you have.
+-- a weapon's item subclass -> its skill line; the lines are the ones Blizzard's Skills tab counts as weapons
+DB.WEAPON_SKILLS = { [0] = 44, [1] = 172, [2] = 45, [3] = 46, [4] = 54, [5] = 160, [6] = 229, [7] = 43, [8] = 55,
+    [10] = 136, [13] = 162, [15] = 173, [16] = 176, [18] = 226, [19] = 228 }
+DB.WEAPON_LINES = { 43, 55, 44, 172, 54, 160, 173, 162, 229, 136, 45, 226, 46, 176, 228, 3014 }
+DB.WEAPON_SLOTS = { 16, 17, 18 }
+DB.UNARMED = 162
+-- Cat and bear forms fight with their own skill, whatever you hold (Blizzard's character sheet does the same)
+DB.FERAL = 3014
+DB.FERAL_FORMS = { [1] = true, [5] = true, [8] = true }   -- Cat, Bear and Dire Bear Form
+function DB.InFeralForm()
+    local form = GetShapeshiftFormID and GetShapeshiftFormID()
+    return canaccessvalue(form) and form ~= nil and DB.FERAL_FORMS[form] == true
+end
+-- Lockpicking, Comprehension: no professions but class skills, read as the weapon skills are
+DB.CLASS_LINES = { 633, 3012 }
+-- name, rank and the most it can be now; nil when you don't have it or it can't be read
+function DB.WeaponSkill(line)
+    local info = line and C_SkillInfo.GetSkillLineInfoByID(line)
+    if not (canaccessvalue(info) and info) then return nil end
+    local name, rank, max = info.name, info.rank, info.maxRank
+    if not (canaccessvalue(name) and canaccessvalue(rank) and canaccessvalue(max)) then return nil end
+    if not name or (rank or 0) <= 0 then return nil end
+    return { name = name, rank = rank, max = max or 0 }
+end
+for _, line in ipairs(DB.CLASS_LINES) do
+    table.insert(UNITS.secondary, {
+        text = function()
+            local s = DB.WeaponSkill(line)
+            return s and s.name or nil
+        end,
+        skill = function()
+            local s = DB.WeaponSkill(line)
+            return s and SkillShare(s.rank, s.max) or nil
+        end,
+        events = { "SKILL_LINES_CHANGED" }, live = true,
+        tip = ProfessionTip,
+    })
+end
+-- the skill line of the weapon in one of DB.WEAPON_SLOTS; an empty main hand fights unarmed
+function DB.WeaponLine(index)
+    local item = GetInventoryItemID("player", DB.WEAPON_SLOTS[index])
+    if not canaccessvalue(item) then return nil end
+    if not item then return index == 1 and DB.UNARMED or nil end
+    local _, _, _, _, _, class, subclass = C_Item.GetItemInfoInstant(item)
+    return class == 2 and DB.WEAPON_SKILLS[subclass] or nil   -- (2: weapons)
+end
+function DB.WeaponAt(index)
+    if DB.InFeralForm() then
+        local feral = DB.WeaponSkill(DB.FERAL)
+        if feral then return index == 1 and feral or nil end
+    end
+    local line = DB.WeaponLine(index)
+    for before = 1, index - 1 do if line and DB.WeaponLine(before) == line then return nil end end
+    return DB.WeaponSkill(line)
+end
+local function WeaponTip()
+    GameTooltip:AddLine(L["Weapon Skills"])
+    for _, line in ipairs(DB.WEAPON_LINES) do
+        local s = DB.WeaponSkill(line)
+        if s then GameTooltip:AddDoubleLine(s.name, s.rank .. " / " .. s.max, 1, 1, 1, 1, 1, 1) end
+    end
+end
+UNITS.weapons = {}
+for index = 1, #DB.WEAPON_SLOTS do
+    UNITS.weapons[index] = {
+        text = function()
+            local s = DB.WeaponAt(index)
+            return s and s.name .. " " .. s.rank or nil
+        end,
+        skill = function()
+            local s = DB.WeaponAt(index)
+            return s and SkillShare(s.rank, s.max) or nil
+        end,
+        events = { "SKILL_LINES_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "UPDATE_SHAPESHIFT_FORM" }, live = true,
+        tip = WeaponTip,
+        clicks = function() return { type1 = "click", clickbutton1 = _G.CharacterMicroButton } end,
     }
 end
 
@@ -310,7 +406,11 @@ UNITS.hearthstone = { {
         return true
     end,
     events = { "HEARTHSTONE_BOUND", "BAG_UPDATE_COOLDOWN", "BAG_UPDATE_DELAYED" },
-    tip = function() GameTooltip:SetItemByID(C.HEARTHSTONE) end,
+    tip = function()
+        GameTooltip:SetItemByID(C.HEARTHSTONE)
+        if #DB.TravelList() > 0 and not ns.IsGamepadUI() then GameTooltip:AddLine(L["Right-click: Teleports"], 0.7, 0.7, 0.7) end
+    end,
+    menu = function(cell) DB.TravelMenu(cell) end,
     clicks = function() return { type1 = "item", item1 = "item:" .. C.HEARTHSTONE } end,
 } }
 
@@ -339,7 +439,66 @@ function DB.SplitLead(text)
     return tonumber(icon) or icon, rest
 end
 
--- reputation: the faction tracked on the game's Reputation tab, read as the XP bar reads it
+-- the factions you know, by the Reputation tab's groups: { { name =, { data }, ... }, ... }. A closed group hides its
+-- factions from the game's list, so it is opened for the reading and closed again. Inactive ones are left out
+function DB.Factions()
+    local closed, groups, group = {}, {}, nil
+    local i = 1
+    while i <= C_Reputation.GetNumFactions() do
+        local data = C_Reputation.GetFactionDataByIndex(i)
+        if data and data.isHeader then
+            if data.isCollapsed then
+                C_Reputation.ExpandFactionHeader(i)
+                closed[#closed + 1] = i
+            end
+            if not data.isChild or not group then
+                group = { name = data.name }
+                groups[#groups + 1] = group
+            end
+        end
+        if data and group and (not data.isHeader or data.isHeaderWithRep) and (data.factionID or 0) > 0
+            and C_Reputation.IsFactionActive(i) then
+            group[#group + 1] = data
+        end
+        i = i + 1
+    end
+    for n = #closed, 1, -1 do C_Reputation.CollapseFactionHeader(closed[n]) end
+    return groups
+end
+-- one row: the name, then the standing and how far into it you are (no numbers at the top standing)
+function DB.FactionRow(data)
+    local rep = ns.XPBar.Reputation(data)
+    local info = rep and rep.standing or nil
+    if rep and not rep.capped then
+        local progress = BreakUpLargeNumbers(rep.value) .. " / " .. BreakUpLargeNumbers(rep.max)
+        info = info and info .. " " .. progress or progress
+    end
+    return info and ("%s |cff999999%s|r"):format(data.name, info) or data.name
+end
+-- right-click: every faction with its standing; pick the one to track, as the Reputation tab's own tick does
+function DB.ReputationMenu(owner)
+    local groups = DB.Factions()
+    GameTooltip_Hide()
+    local function Tracked(id)
+        local data = C_Reputation.GetWatchedFactionData()
+        return (data and data.factionID or 0) == id
+    end
+    local function Track(id) C_Reputation.SetWatchedFactionByID(id) end
+    MenuUtil.CreateContextMenu(owner, function(_, root)
+        if root.SetScrollMode then root:SetScrollMode(400) end
+        root:CreateRadio(L["None"], Tracked, Track, 0)
+        for _, group in ipairs(groups) do
+            if #group > 0 then
+                ns.MenuTitle(root, group.name)
+                for _, data in ipairs(group) do
+                    root:CreateRadio(DB.FactionRow(data), Tracked, Track, data.factionID)
+                end
+            end
+        end
+    end)
+end
+
+-- reputation: the faction you track, read as the XP bar reads it; right-click to pick another
 UNITS.reputation = { {
     text = function()
         local rep = ns.XPBar.Reputation()
@@ -354,14 +513,21 @@ UNITS.reputation = { {
     events = { "UPDATE_FACTION", "MAJOR_FACTION_RENOWN_LEVEL_CHANGED" },
     tip = function()
         local rep = ns.XPBar.Reputation()
-        if rep then ns.XPBar.TipLines(rep) return end
+        local pad = ns.IsGamepadUI()   -- (no menu opens there)
+        if rep then
+            ns.XPBar.TipLines(rep)
+            if not pad then GameTooltip:AddLine(L["Right-click: pick a faction."], 0.6, 0.6, 0.6) end
+            return
+        end
         GameTooltip:AddLine(_G.REPUTATION or "Reputation")
-        GameTooltip:AddLine(L["No faction tracked. Pick one on the Reputation tab of your character window."], 1, 1, 1, true)
+        if not pad then GameTooltip:AddLine(L["No faction tracked. Right-click to pick one."], 1, 1, 1, true) end
     end,
     clicks = function() return { type1 = "click", clickbutton1 = _G.CharacterMicroButton } end,
+    menu = function(cell) DB.ReputationMenu(cell) end,
 } }
 
--- the master volume, as the chat's button: the speaker alone, the volume on its tooltip; click to mute, the wheel to change it
+-- the master volume, as the chat's button: the speaker alone, the volume on its tooltip; click to mute, the wheel to change it,
+-- right-click for the game's five volumes (Chat.lua VolumeMenu)
 function DB.Volume() return tonumber(C_CVar.GetCVar("Sound_MasterVolume")) or 0 end
 function DB.SetVolume(cell, value)
     C_CVar.SetCVar("Sound_MasterVolume", math_max(0, math_min(1, value)))
@@ -384,10 +550,85 @@ UNITS.volume = { {
     tip = function() ns.Chat.VolumeTip() end,
     press = function(cell)
         local now = DB.Volume()
-        if now > 0 then DB.volumeWas = now end
-        DB.SetVolume(cell, now > 0 and 0 or DB.volumeWas or 1)
+        -- (the chat button's memory: muted on one, the other brings the same volume back)
+        if now > 0 then ns.Chat.volumeWas = now end
+        DB.SetVolume(cell, now > 0 and 0 or ns.Chat.volumeWas or 1)
     end,
+    menu = function(cell) ns.Chat.VolumeMenu(cell) end,
     wheel = function(cell, delta) DB.SetVolume(cell, DB.Volume() + delta * 0.05) end,
+} }
+
+-- the equipment set you wear (EquipmentSets.lua): click to change it, right-click to save your gear to one
+UNITS.equipment = { {
+    text = function() return ns.EquipmentSets.BarText() end,
+    icon = function(cell) return ns.EquipmentSets.BarIcon(cell.icon) end,
+    events = { "EQUIPMENT_SETS_CHANGED", "EQUIPMENT_SWAP_FINISHED", "PLAYER_EQUIPMENT_CHANGED" },
+    live = true,
+    tip = function() ns.EquipmentSets.BarTip() end,
+    press = function(cell) ns.EquipmentSets.WearMenu(cell) end,
+    menu = function(cell) ns.EquipmentSets.SaveMenu(cell) end,
+} }
+
+-- the talent tree with the most points, by its name and icon; the tooltip has every tree's points, for both talent
+-- groups with dual spec. Click for the talents.
+-- a talent group's trees in their order, { name, icon, spent }, and the one with the most points (the first on a tie,
+-- none without points); nil when the game doesn't say
+local function ReadSpec(group)
+    local config = C_SpecializationInfo.GetCombatConfigIDForSpecGroup(group)
+    local info = config and C_Traits.GetConfigInfo(config)
+    local tree = info and info.treeIDs and info.treeIDs[1]
+    if not tree then return nil end
+    local shown = C_Traits.GetGroupDisplayInfoByTreeID(tree)
+    table.sort(shown, function(a, b) return a.orderIndex < b.orderIndex end)
+    local ids, spent = {}, {}
+    for i, g in ipairs(shown) do ids[i] = g.groupID end
+    for _, g in ipairs(C_Traits.GetGroupCurrencyInfo(config, ids) or {}) do
+        local points = g.currencyInfos and g.currencyInfos[1]
+        if points then spent[g.traitNodeGroupID] = points.spent end
+    end
+    local trees, main = {}, nil
+    for i, g in ipairs(shown) do
+        trees[i] = { name = g.displayName, icon = g.icon, spent = spent[g.groupID] or 0 }
+        if trees[i].spent > (main and main.spent or 0) then main = trees[i] end
+    end
+    return trees, main
+end
+function DB.Spec(group)
+    local ok, trees, main = pcall(ReadSpec, group)
+    if ok then return trees, main end
+end
+function DB.SpecGroup()
+    return C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup and C_SpecializationInfo.GetActiveSpecGroup() or 1
+end
+UNITS.spec = { {
+    text = function()
+        local _, main = DB.Spec(DB.SpecGroup())
+        return main and main.name or L["Spec"]
+    end,
+    icon = function(cell)
+        local _, main = DB.Spec(DB.SpecGroup())
+        if not (main and main.icon and main.icon ~= 0) then return false end
+        cell.icon:SetTexture(main.icon)
+        return true
+    end,
+    events = { "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "CHARACTER_POINTS_CHANGED" },
+    live = true,
+    tip = function()
+        GameTooltip:AddLine(L["Spec"])
+        local active = DB.SpecGroup()
+        for group = 1, GetNumSpecGroups and GetNumSpecGroups() > 1 and 2 or 1 do
+            local trees, main = DB.Spec(group)
+            if trees then
+                local points = {}
+                for i, tree in ipairs(trees) do points[i] = tree.spent end
+                -- (the one in use in white, the other in grey)
+                local c = group == active and 1 or 0.5
+                GameTooltip:AddDoubleLine(main and main.name or L["None"], table.concat(points, " / "), c, c, c, c, c, c)
+            end
+        end
+        if not ns.IsGamepadUI() then GameTooltip:AddLine(L["Click: Talents"], 0.7, 0.7, 0.7) end
+    end,
+    clicks = function() return { type1 = "click", clickbutton1 = _G.TalentMicroButton } end,
 } }
 
 -- how far into the level, for the line under Experience; none at the level cap
@@ -615,10 +856,11 @@ function Cell:Read()
     if unit.skill then self.skill = GetDb().progress ~= false and unit.skill() or nil end
     local icon = self:Paint(self.over)
     self.used = icon or (text ~= nil and text ~= "")
+    self.measured = self.used and text and self.text:GetUnboundedStringWidth() or 0
     local width = 0
     if self.used then
         local iconWidth = icon and self.iconWidth or 0
-        local textWidth = text and math_max(self.text:GetUnboundedStringWidth() or 0, self.sampleWidth or 0) or 0
+        local textWidth = text and math_max(self.measured, self.sampleWidth or 0) or 0
         width = math_ceil(iconWidth + textWidth + (icon and text and C.ICON_GAP or 0)) + 2 * (unit.tight and 0 or C.CELL_PAD)
     end
     local track = self.skill ~= nil and self.used
@@ -760,6 +1002,7 @@ function DB.StyleCell(cell)
     if type(sample) == "function" then sample = sample() end
     cell.sampleWidth = 0
     if unit.lead then sample = select(2, DB.SplitLead(sample)) end
+    cell.sample = sample
     if sample then
         cell.text:SetText(sample)
         cell.sampleWidth = cell.text:GetUnboundedStringWidth() or 0
@@ -806,7 +1049,8 @@ local function WidthOf(list, first, last)
 end
 
 -- The cells in their places. Centre: the clock at the bar's exact middle when it is there, with the items
--- before it on its left and the ones after it on its right; else the whole section centred.
+-- before it on its left and the ones after it on its right; else the whole section centred. It gives way to the
+-- side sections where they would overlap (many professions on a narrow screen), the right one first.
 function DB.Place()
     if not bar then return end
     local width = bar:GetWidth()
@@ -819,6 +1063,8 @@ function DB.Place()
     for i, cell in ipairs(centre) do
         if cell.unit.clock then x = (width - (cell.width or 0)) / 2 - WidthOf(centre, 1, i - 1) break end
     end
+    x = math_min(x, width - C.PAD - WidthOf(bar.sides.right) - WidthOf(centre))
+    x = math_max(x, C.PAD + WidthOf(bar.sides.left))
     for _, cell in ipairs(centre) do Put(cell, x); x = x + (cell.width or 0) end
     DB.PlaceClicks()
     DB.PlaceHandles()
@@ -903,8 +1149,35 @@ function DB.Woke()
     DB.Timer()
 end
 
+-- A font file that comes in late (Core.lua ns.FontRedraw) redraws its text at another width: the bar is
+-- built again then, once, or the items would overlap. Looked at a moment after each of those redraws.
+local measuring = 0
+local function WidthChanged(cell)
+    local text, was, shown = cell.text, cell.measured, nil
+    -- (a text read since then has its new width already: the sample tells)
+    if cell.sample then
+        was, shown = cell.sampleWidth, text:GetText()
+        text:SetText(cell.sample)
+    end
+    local now = text:GetUnboundedStringWidth() or 0
+    if cell.sample then text:SetText(shown or "") end
+    return cell.used and math.abs(now - (was or 0)) > 0.5
+end
+local function CheckWidths()
+    for _, cell in ipairs(cells) do
+        if WidthChanged(cell) then DB.Build() return end
+    end
+end
+function DB.MeasureLater()
+    measuring = measuring + 1
+    local mine = measuring
+    for _, delay in ipairs(ns.FontRedraw and ns.FontRedraw.AFTER_LOAD or {}) do
+        C_Timer.After(delay + 0.2, function() if mine == measuring then CheckWidths() end end)
+    end
+end
+
 local function OnEvent(_, event, arg)
-    if event == "PLAYER_ENTERING_WORLD" then DB.Update() return end
+    if event == "PLAYER_ENTERING_WORLD" then DB.Update() DB.MeasureLater() return end
     DB.Update(event, arg)
 end
 
@@ -992,7 +1265,7 @@ function DB.PlaceClicks()
     if not clicks.holder then
         local holder = CreateFrame("Frame", "FlareUIDataBarClicks", UIParent, "SecureHandlerStateTemplate")
         holder:SetAllPoints(UIParent)
-        holder:SetFrameStrata("LOW")
+        holder:SetFrameStrata("BACKGROUND")   -- (the bar's own)
         clicks.holder = holder
     end
     local editing = LEM:IsInEditMode()
@@ -1013,7 +1286,7 @@ function DB.PlaceClicks()
             for _, name in ipairs(ATTRIBUTES) do
                 if button:GetAttribute(name) ~= wanted[name] then button:SetAttribute(name, wanted[name]) end
             end
-            -- Friends, Guild and Gold: a right-click goes through to the cell, for its menu
+            -- Friends, Guild, Gold and the hearthstone: a right-click goes through to the cell, for its menu
             local through = cell.unit.menu ~= nil
             if button.through ~= through and button.SetPassThroughButtons then
                 button.through = through
@@ -1033,6 +1306,166 @@ function DB.PlaceClicks()
         clicks.rule = rule
         RegisterStateDriver(clicks.holder, "visibility", rule)
     end
+end
+
+--------------------------------------------------
+-- 5b. TELEPORTS: right-click on the hearthstone
+-- The other ways to travel you have learned: Astral Recall (shaman) and Teleport: Moonglade (druid) as they are, a
+-- mage's in two sub-menus. The game's own menus can't cast a spell, so this one is made of secure buttons, in the
+-- look of the game's menus. Out of a fight only: it closes as one starts. Placed on UIParent by numbers, as the
+-- click areas are: anchored to the bar, it would lock the bar in a fight.
+--------------------------------------------------
+DB.TRAVEL = { 556, 18960 }
+DB.TELEPORTS = { 3561, 3562, 3565, 3567, 3563, 3566, 1297659 }    -- (the last: Forever's Dalaran)
+DB.PORTALS = { 10059, 11416, 11419, 11417, 11418, 11420 }
+C.MENU = { ROW = 20, ICON = 16, TOP = 8, SIDE = 8, BOTTOM = 15, TEXT = 24, ARROW = 18, GAP = 2 }   -- (insets: the game's menu)
+local travel = {}
+DB.travel = travel
+
+-- the spells you know, and the sub-menus with something in them
+function DB.TravelList()
+    local list = {}
+    local function Known(spells)
+        local known = {}
+        for _, id in ipairs(spells) do if ns.IsPlayerSpell(id) then known[#known + 1] = { spell = id } end end
+        return known
+    end
+    for _, entry in ipairs(Known(DB.TRAVEL)) do list[#list + 1] = entry end
+    for _, group in ipairs({ { L["Teleports"], DB.TELEPORTS }, { L["Portals"], DB.PORTALS } }) do
+        local known = Known(group[2])
+        if #known > 0 then list[#list + 1] = { label = group[1], list = known } end
+    end
+    return list
+end
+
+function DB.TravelClose()
+    if not travel.main or InCombatLockdown() then return end
+    travel.main:Hide()
+    travel.sub:Hide()
+end
+
+local function TravelRow(panel, i)
+    local row = panel.rows[i]
+    if row then return row end
+    row = CreateFrame("Button", nil, panel, "SecureActionButtonTemplate")
+    panel.rows[i] = row
+    row:SetHeight(C.MENU.ROW)
+    row:RegisterForClicks("LeftButtonUp")
+    row:SetAttribute("useOnKeyDown", false)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(C.MENU.ICON, C.MENU.ICON)
+    row.icon:SetPoint("LEFT", 2, 0)
+    row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.text:SetPoint("LEFT", C.MENU.TEXT, 0)
+    row.arrow = row:CreateTexture(nil, "ARTWORK")
+    row.arrow:SetSize(16, 16)
+    row.arrow:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow")
+    row.arrow:SetPoint("RIGHT", -2, 0)
+    local bronze = ns.PALETTE.bronze4
+    row.glow = row:CreateTexture(nil, "BACKGROUND")
+    row.glow:SetAllPoints()
+    row.glow:SetColorTexture(bronze[1], bronze[2], bronze[3], C.LIGHT)
+    row.glow:Hide()
+    row:SetScript("OnEnter", function(self)
+        self.glow:Show()
+        if self.entry.list then DB.TravelOpen(travel.sub, self.entry.list, self) return end
+        if panel == travel.main and not InCombatLockdown() then travel.sub:Hide() end
+        ns.OwnGameTooltip(self, "ANCHOR_RIGHT")
+        GameTooltip:SetSpellByID(self.entry.spell)
+        GameTooltip:Show()
+    end)
+    row:SetScript("OnLeave", function(self)
+        self.glow:Hide()
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
+    row:SetScript("PostClick", function(self) if self.entry.spell then DB.TravelClose() end end)
+    return row
+end
+
+local function TravelPanel(name)
+    local panel = CreateFrame("Frame", name, UIParent)
+    panel:SetFrameStrata("FULLSCREEN_DIALOG")
+    panel:SetClampedToScreen(true)
+    panel:EnableMouse(true)
+    panel.ground = panel:CreateTexture(nil, "BACKGROUND")
+    panel.ground:SetAtlas("common-dropdown-bg")
+    panel.ground:SetPoint("TOPLEFT", -10, 3)
+    panel.ground:SetPoint("BOTTOMRIGHT", 10, -3)
+    panel.ground:SetAlpha(0.925)
+    panel.rows = {}
+    panel:Hide()
+    return panel
+end
+
+-- Fills a panel and puts it by its owner: the bar's cell (above it, or below on a bar at the top), or for a
+-- sub-menu the row it belongs to (on the right, or the left where the screen ends)
+function DB.TravelOpen(panel, list, owner)
+    if InCombatLockdown() then return end
+    local m, widest = C.MENU, 0
+    for i, entry in ipairs(list) do
+        local row = TravelRow(panel, i)
+        row.entry = entry
+        row:SetAttribute("type", entry.spell and "spell" or nil)
+        row:SetAttribute("spell", entry.spell)
+        row.icon:SetTexture(C_Spell.GetSpellTexture(entry.spell or entry.list[1].spell))
+        row.text:SetText(entry.label or C_Spell.GetSpellName(entry.spell) or "")
+        row.arrow:SetShown(entry.list ~= nil)
+        row.glow:Hide()
+        widest = math_max(widest, row.text:GetUnboundedStringWidth() or 0)
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", m.SIDE, -m.TOP - (i - 1) * m.ROW)
+        row:SetPoint("RIGHT", -m.SIDE, 0)
+        row:Show()
+    end
+    for i = #list + 1, #panel.rows do panel.rows[i]:Hide() end
+    local width = math_ceil(widest) + m.TEXT + m.ARROW + 2 * m.SIDE
+    local height = #list * m.ROW + m.TOP + m.BOTTOM
+    panel:SetSize(width, height)
+    panel:ClearAllPoints()
+    local left, bottom = owner:GetLeft() or 0, owner:GetBottom() or 0
+    if panel == travel.sub then
+        local main = travel.main
+        local x = (main:GetLeft() or 0) + main:GetWidth() + m.GAP
+        if x + width > UIParent:GetWidth() then x = (main:GetLeft() or 0) - width - m.GAP end
+        panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, bottom + m.ROW + m.TOP)
+    elseif bottom < UIParent:GetHeight() / 2 then
+        panel:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom + owner:GetHeight() + m.GAP)
+    else
+        panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, bottom - m.GAP)
+    end
+    panel:Show()
+end
+
+function DB.TravelMenu(cell)
+    -- (the press that closed it was on the hearthstone: it stays closed)
+    local again = travel.again
+    travel.again = nil
+    if again or ns.IsGamepadUI() or DB.Refused() then return end
+    local list = DB.TravelList()
+    if #list == 0 then return end
+    if not travel.main then
+        travel.main, travel.sub = TravelPanel("FlareUIDataBarTravel"), TravelPanel("FlareUIDataBarTravelSub")
+        local watch = CreateFrame("Frame")
+        watch:SetScript("OnEvent", function(_, event, button)
+            if event == "GLOBAL_MOUSE_DOWN" then
+                if travel.main:IsMouseOver() or (travel.sub:IsShown() and travel.sub:IsMouseOver()) then return end
+                travel.again = button == "RightButton" and travel.cell:IsMouseOver() or nil
+            end
+            DB.TravelClose()
+        end)
+        -- (PLAYER_REGEN_DISABLED comes just before the game locks protected frames)
+        travel.main:SetScript("OnShow", function()
+            watch:RegisterEvent("GLOBAL_MOUSE_DOWN")
+            watch:RegisterEvent("PLAYER_REGEN_DISABLED")
+        end)
+        travel.main:SetScript("OnHide", function() watch:UnregisterAllEvents() end)
+        travel.watch = watch
+    end
+    travel.cell = cell
+    if GameTooltip:IsOwned(cell) then GameTooltip:Hide() end
+    travel.sub:Hide()
+    DB.TravelOpen(travel.main, list, cell)
 end
 
 --------------------------------------------------
@@ -1275,6 +1708,7 @@ local function Relayout()
     DB.Skin()
     DB.Position()
     DB.Build()
+    DB.MeasureLater()
     if ns.Minimap and ns.Minimap.ApplyTopBar then ns.Minimap.ApplyTopBar() end
 end
 
@@ -1318,6 +1752,16 @@ function DB.ContentRow()
             if owner.OverrideText then owner:OverrideText(DB.Summary()) end
         end,
         get = function() return DB.Summary() end,
+        -- Edit Mode's Revert Changes: the three sections as stored
+        save = function()
+            local copy = {}
+            for _, side in ipairs(DB.SIDES) do copy[side] = GetDb()[side] end
+            return copy
+        end,
+        restore = function(copy)
+            for _, side in ipairs(DB.SIDES) do GetDb()[side] = copy[side] end
+            Changed()
+        end,
         -- Edit Mode's Reset: every section back to its default
         set = function(_, _, reset)
             if not reset then return end
@@ -1332,7 +1776,7 @@ local function EditRows()
     local kinds = LEM.SettingType
     return ns.EditSection("Frame", {
         DB.ContentRow(),
-        { name = L["Width"], kind = kinds.Slider, default = C.WIDTH, minValue = 300, maxValue = 2560, valueStep = 10,
+        { name = L["Width"], kind = kinds.Slider, default = C.WIDTH, minValue = 300, maxValue = 2560, valueStep = 1,
           hidden = function() return GetDb().fullWidth ~= false end,
           get = function() return GetDb().width or C.WIDTH end,
           set = function(_, value) GetDb().width = value; Relayout() end },
@@ -1383,8 +1827,8 @@ function DB:Init()
     if self.initialized or not GetDb() then return end
     self.initialized = true
     bar = CreateFrame("Frame", "FlareUI_DataBar", UIParent)
-    -- under the action bars, so a bar placed over it keeps its clicks
-    bar:SetFrameStrata("LOW")
+    -- behind the rest of the interface: a bar, the buffs or the XP bar placed over it stay in front and keep their clicks
+    bar:SetFrameStrata("BACKGROUND")
     bar:SetFrameLevel(C.LEVEL)
     bar:SetClampedToScreen(true)
     bar.ground = bar:CreateTexture(nil, "BACKGROUND")

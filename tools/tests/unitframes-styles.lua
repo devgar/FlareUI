@@ -38,7 +38,8 @@ local forever = assert(UF.DrawSample(player, "forever", { preset = true }))
 assert(forever.left > 0 and player.PlateFrame:IsShown())
 assert(not player.Border:IsShown() and player.RingFrame.hasArt)
 assert(player.Name:GetPoint() == "LEFT" and player.btStyle == "plate")
-assert(player.HealthTextMid:GetText():find("24000", 1, true), "Forever preview puts the maximum in the central health text")
+assert(player.HealthTextMid:GetText():find("%", 1, true) and not player.HealthTextMid:GetText():find("24000", 1, true),
+    "the Forever Style card shows what a new player gets: a percent in the middle")
 assert(#player.PlateFrame.pieces == 28 and not player.PlateFrame.Strip:IsShown())
 -- the rims are in front of the bars and behind the texts, over each slot's wood
 do
@@ -63,6 +64,38 @@ do
         assert(plate.backs[i + 1]:IsShown())
     end
     assert(plate.backs[1]:IsShown() and not plate.backs[4]:IsShown(), "no second power slot")
+end
+-- an addon's icon on the portrait (MiniAuras: the portrait's level + 10, and 13 above that) stays under the level disc,
+-- the PvP crest and the small icons while it is registered (iPulse 12-23)
+do
+    local api, ring, level = UF.PortraitAPI, player.RingFrame, player:GetFrameLevel()
+    local function levels() return ring.Icons:GetFrameLevel() - level, ring.Disc:GetFrameLevel() - level, ring.PvP:GetFrameLevel() - level end
+    local sample, unit = player.fuiSample, player.fuiUnit
+    player.fuiSample, player.fuiUnit = nil, "player"
+    Ring.SetLevels(player)
+    local a, b, c = levels()
+    assert(a == 12 and b == 13 and c == 14, "no addon: as before")
+    api.callbacks.test = function() end
+    Ring.SetLevels(player)
+    a, b, c = levels()
+    local icon = player.Portrait:GetFrameLevel() - level + 23
+    assert(icon < a and a < b and b < c, "over the addon's icon, in the same order")
+    assert(ring:GetFrameLevel() == level + 10 and player.Portrait:GetFrameLevel() == level + 9)
+    player.fuiUnit = "pet"
+    assert(Ring.IconLift(player) == 0, "only the frames the lookup has")
+    player.fuiUnit, api.callbacks.test = "player", nil
+    -- registered in a fight: the levels wait for its end
+    local was = ui.combat
+    ui.combat = true
+    Ring.RefreshLevels()
+    assert(Ring.levelsPending)
+    ui.combat = false
+    Ring.RefreshLevels()
+    assert(not Ring.levelsPending)
+    ui.combat = was
+    Ring.SetLevels(player)
+    assert(select(2, levels()) == 13, "back when it leaves")
+    player.fuiSample, player.fuiUnit = sample, unit
 end
 -- your own name box has no glow, with Class Colours on too
 do
@@ -184,6 +217,37 @@ db.simplePet = true
 assert(not Ring.PetStyled() and db.units.pet.width == 90)
 db.simplePet = false
 assert(Ring.PetStyled() and db.layouts.Main.pet.x == 23)
+-- a layout with no pet spot of its own reads the home layout's (ProfileLayout.lua): switching the pet
+-- frame's kind must not save that spot as its own
+db.layouts.Other = setmetatable({}, { __index = function(_, key) return db.layouts.Main[key] end })
+db.simplePet = true
+assert(not Ring.PetStyled())
+db.simplePet = false
+assert(Ring.PetStyled() and db.layouts.Main.pet.x == 23)
+assert(rawget(db.layouts.Other, "pet") == nil, "the other layout still follows the home layout")
+db.layouts.Other = nil
+-- (UF-3) the sizes and Scale a layout keeps for the pet belong to its setup too
+db.units.pet.width = 170
+db.layouts.Main.values = { ["pet:width"] = 170, petScale = 1.2, ["player:width"] = 303 }
+db.simplePet = true
+assert(not Ring.PetStyled())
+local kept = db.layouts.Main.values
+assert(kept["pet:width"] == nil and kept.petScale == nil and kept["player:width"] == 303, "put away with the styled pet")
+kept["pet:width"] = 90
+db.simplePet = false
+assert(Ring.PetStyled() and kept["pet:width"] == 170 and kept.petScale == 1.2, "and back with it")
+db.simplePet = true
+assert(not Ring.PetStyled() and kept["pet:width"] == 90, "the simple one's own size")
+db.simplePet = false
+assert(Ring.PetStyled())
+-- saved by 7.4.5, which kept one size for both: the first switch back leaves the layout its size
+db.petSizes = nil
+db.layouts.Main.values = { ["pet:width"] = 210 }
+db.simplePet = true
+assert(not Ring.PetStyled() and db.layouts.Main.values["pet:width"] == 210, "the resized pet keeps its size")
+db.simplePet = false
+assert(Ring.PetStyled() and db.layouts.Main.values["pet:width"] == 210)
+db.layouts.Main.values = nil
 
 Ring.SetStyle("forever")
 assert(Ring.Style() == "forever" and Ring.GetPlateScale("player") == 130)
@@ -219,6 +283,46 @@ do
     LEM.IsInEditMode = function() return false end
     Ring.FitSelection(f)
     assert(all == f and #points == 0, "outside Edit Mode: on the frame alone")
+
+    -- the party, boss and flag carrier tiles: one box, on their holder, round every portrait and disc
+    local after, waiting = env.C_Timer.After, {}
+    env.C_Timer.After = function(_, fn) waiting[#waiting + 1] = fn end
+    local function Run() local list = waiting; waiting = {}; for _, fn in ipairs(list) do fn() end end
+    local holder, onSize = Rect(100, 300, 500, 300), nil
+    holder.HookScript = function(_, _, fn) onSize = fn end
+    local function Tile(top, shown, side)
+        local tile = Rect(100, 300, top, top - 60, shown)
+        tile.GetParent = function() return holder end
+        tile.RingFrame = Rect(0, 0, 0, 0)
+        if side == "left" then
+            tile.RingFrame.Hit, tile.RingFrame.DiscHit = Rect(45, 110, top + 5, top - 65), Rect(50, 80, top - 50, top - 75)
+        else
+            tile.RingFrame.Hit, tile.RingFrame.DiscHit = Rect(290, 355, top + 5, top - 65), Rect(330, 360, top - 50, top - 75)
+        end
+        return tile
+    end
+    local one, two, gone = Tile(500, true, "left"), Tile(380, true, "left"), Tile(900, false, "left")
+    LEM.frameSelections = { [holder] = selection }
+    LEM.IsInEditMode = function() return true end
+    for _, tile in ipairs({ one, two, gone }) do Ring.FitSelection(tile) end
+    assert(#waiting == 1, "once for all its tiles")
+    Run()
+    assert(points[1][2] == holder and points[1][4] == -55 and points[1][5] == 5, "out to the portraits' left and top")
+    assert(points[2][4] == 0 and points[2][5] == 0, "the last disc ends inside the holder; a hidden tile doesn't count")
+    two.RingFrame.DiscHit = Rect(50, 80, 300, 280)
+    onSize(holder)
+    Run()
+    assert(points[2][5] == -20, "again when the holder changes size")
+    for _, tile in ipairs({ one, two }) do tile.IsShown = function() return false end end
+    local boss = Tile(500, true, "right")
+    Ring.FitSelection(boss)
+    Run()
+    assert(points[1][4] == 0 and points[2][4] == 60, "the bosses' portraits, on the right")
+    LEM.IsInEditMode = function() return false end
+    Ring.FitSelection(boss)
+    Run()
+    assert(all == holder and #points == 0, "outside Edit Mode: on the holder alone")
+    env.C_Timer.After = after
     LEM.frameSelections, LEM.IsInEditMode = frames, editing
 end
 

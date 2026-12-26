@@ -107,24 +107,25 @@ S:Row{ key = "qt.headerButtons", kind = "dropdown", section = "qt.frame",   -- (
     apply = Refresh }
 -- Quest Buttons: the buttons before each title, as many as you like; each its own saved switch
 local QUEST_BUTTONS = { { "icon", "questIcons" }, { "focus", "focusButtons" }, { "voice", "playButtons" } }
+local function QuestButtons(read)
+    local list = {}
+    for _, b in ipairs(QUEST_BUTTONS) do
+        if read(S, "objectivetracker." .. b[2]) then list[#list + 1] = b[1] end
+    end
+    return #list > 0 and table.concat(list, ",") or "none"
+end
 S:Row{ key = "qt.questButtons", kind = "dropdown", section = "qt.display",
     choices = { "none", { divider = true }, "icon", "focus", "voice" },
     -- (Quest Icon and Focus Button both focus the quest: ticking one unticks the other)
     toggles = { exclusive = { "none" }, tokens = { "icon", "focus", "voice" }, empty = "none",
         rivals = { icon = "focus", focus = "icon" } },
-    get = function()
-        local list = {}
-        for _, b in ipairs(QUEST_BUTTONS) do
-            if S:GetPath("objectivetracker." .. b[2]) then list[#list + 1] = b[1] end
-        end
-        return #list > 0 and table.concat(list, ",") or "none"
-    end,
+    get = function() return QuestButtons(S.GetPath) end,
     set = function(value)
         local on = {}
         for token in tostring(value or ""):gmatch("[^,]+") do on[token] = true end
         for _, b in ipairs(QUEST_BUTTONS) do S:SetPath("objectivetracker." .. b[2], on[b[1]] and true or false) end
     end,
-    resetValue = function() return "none" end,
+    resetValue = function() return QuestButtons(S.DefaultPath) end,
     apply = Refresh }
 
 local function Quests(key, path, invert)
@@ -146,6 +147,19 @@ for _, key in ipairs({ "autoAcceptQuests", "autoTurnInQuests", "questLevelWindow
     S:Row{ key = "qt." .. key, path = "tweaks." .. key, section = "qt.quests", half = true, tab = "behaviour",
         -- (picked here, so Tweaks:ShouldLoad keeps it: after a profile reset without a reload too)
         apply = function() S:SetPath("tweaks.questsMoved", true) Refresh() end }
+end
+-- Space | 1-9 answer NPCs (QuestRewards.lua)
+for _, key in ipairs({ "dialogSpace", "dialogNumbers" }) do
+    S:Row{ key = "qt." .. key, path = "objectivetracker." .. key, section = "qt.quests", half = true, tab = "behaviour",
+        apply = function() if ns.QuestRewards then ns.QuestRewards:Apply() end end }
+end
+-- Binds: what each click on a quest does (ObjectiveTracker.lua OT.CLICKS). Shift-Click has no Open Quest:
+-- Blizzard's own quest buttons track the quest while Shift is held
+for _, click in ipairs({ "clickLeft", "clickRight", "clickMiddle", "clickShift", "clickCtrl" }) do
+    S:Row{ key = "qt." .. click, kind = "choice", path = "objectivetracker." .. click, tab = "behaviour", section = "qt.binds",
+        choices = click == "clickShift" and { "none", "menu", "track", "focus", "collapse", "link", "wowhead" }
+            or { "none", "open", "menu", "track", "focus", "collapse", "link", "wowhead" },
+        apply = Refresh }
 end
 -- Minimize: one switch sets every instance type
 local INSTANCES = { "dungeon", "raid", "pvp", "arena" }

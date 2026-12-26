@@ -115,6 +115,11 @@ set("ch.editBoxStyle", "flareui")
 assert(row("ch.editBoxBorder"):IsHidden())
 set("ch.headerButtons", "channels,volume")
 assert(row("ch.headerButtons"):Get() == "channels,volume" and setting("chat.socialHide") and not setting("chat.channelHide"))
+assert(not setting("chat.copyHeader") and row("ch.copyButton").section == "ch.frame")
+set("ch.headerButtons", "copy,volume")
+assert(row("ch.headerButtons"):Get() == "copy,volume" and setting("chat.copyHeader") == true)
+set("ch.headerButtons", "channels,volume")
+assert(setting("chat.copyHeader") == false)
 set("ch.icons", "raceIcons,classIcons")
 assert(row("ch.icons"):Get() == "raceIcons,classIcons" and setting("chat.linkIcons") == false and setting("chat.allyIcon") == false)
 set("ch.icons", "allyIcon")
@@ -122,7 +127,7 @@ assert(setting("chat.allyIcon") == true and setting("chat.raceIcons") == false)
 set("ch.channelNames", "short")
 assert(row("ch.channelNames"):Get() == "short" and setting("chat.shortChannels"))
 ui.otherChat = "Prat"
-assert(S.modules.ch.banner():find("Prat", 1, true) and calls.chat == 5)
+assert(S.modules.ch.banner():find("Prat", 1, true) and calls.chat == 7)
 ui.otherChat, ui.clash = nil, "Chatter"
 assert(S.modules.ch.banner():find("Chatter changes the chat too", 1, true))
 ui.clash = nil
@@ -218,6 +223,10 @@ assert(row("bl.bagSkinSlots"):Get() == "thin,rarity,plain" and setting("tweaks.b
 set("bl.bagItemIcons", "itemLevel,set")
 assert(row("bl.bagItemIcons"):Get() == "itemLevel,set" and setting("tweaks.bagSetIcon") and setting("tweaks.bagItemLevel"))
 assert(setting("tweaks.bagJunkIcon") == false and setting("tweaks.petFood") == false and setting("tweaks.bagBoE") == false)
+set("bl.bagItemIcons", "setName")
+assert(row("bl.bagItemIcons"):Get() == "setName" and setting("tweaks.bagSetName") and not setting("tweaks.bagSetIcon"))
+set("bl.bagItemIcons", "unusable")
+assert(row("bl.bagItemIcons"):Get() == "unusable" and setting("tweaks.bagUnusable") and not setting("tweaks.bagSetName"))
 set("bl.bagItemIcons", "none")
 assert(row("bl.bagItemIcons"):Get() == "none" and setting("tweaks.bagItemLevel") == false)
 -- Loot Feed Show: Money, Skill-Ups and Owned Count
@@ -242,12 +251,73 @@ assert(setting("tweaks.flightDestinations") == true and row("qol.flightDestinati
 -- an open map follows Unexplored Areas
 ns.MapReveal = { Refresh = record("reveal") }
 for _, key in ipairs({ "qol.mapFade", "qol.zoneLevels", "qol.mapReveal" }) do assert(S.rows[key] == nil, key .. " is in World Map now") end
+-- Equipment Sets: a set per talent group (this character's, not the profile's), and the vendor switches
+do
+    local sets, refreshed = { 3, "none" }, 0
+    ns.EquipmentSets = { TalentChoices = function() return { { "none", "None" }, { 3, "Tank" } } end,
+        TalentSet = function(group) return sets[group] end, SetTalentSet = function(group, value) sets[group] = value end,
+        Refresh = function() refreshed = refreshed + 1 end }
+    assert(row("qol.setPrimary"):Get() == 3 and row("qol.setSecondary"):Get() == "none", "each row its own group")
+    set("qol.setSecondary", 3)
+    assert(sets[2] == 3 and row("qol.setSecondary"):Choices()[2].text == "Tank" and row("qol.setPrimary").resetValue() == "none")
+    assert(not setting("tweaks.setBuyBack") and not setting("tweaks.setSellGuard"), "off for everyone")
+    set("qol.setBuyBack", true)
+    set("qol.setSellGuard", true)
+    assert(setting("tweaks.setBuyBack") and setting("tweaks.setSellGuard") and refreshed == 2)
+    set("qol.setBuyBack", false)
+    set("qol.setSellGuard", false)
+    ns.EquipmentSets = nil
+end
 assert(row("qol.worldMap"):Get() == "none" and row("qol.worldMap").resetValue() == "none")
 set("qol.worldMap", "zoneLevels,reveal")
 assert(setting("tweaks.mapReveal") == true and setting("tweaks.zoneLevels") == true and setting("tweaks.mapNoFade") == false)
 assert(row("qol.worldMap"):Get() == "zoneLevels,reveal" and calls.reveal == 1)
 set("qol.worldMap", "none")
 assert(setting("tweaks.mapReveal") == false and setting("tweaks.zoneLevels") == false and calls.reveal == 2)
+-- the pins: a saved switch each, at once. Dungeon Maps has no option: always on with the module
+ns.MapPins = { Refresh = record("pins") }
+set("qol.worldMap", "dungeons,flights,boats")
+assert(setting("tweaks.mapDungeons") and setting("tweaks.mapFlights") and setting("tweaks.mapBoats"))
+assert(row("qol.worldMap"):Get() == "dungeons,flights,boats" and calls.pins == 1)
+set("qol.worldMap", "none")
+assert(setting("tweaks.mapDungeons") == false)
+ns.MapPins = nil
+-- Restock at Vendors: the ticked kinds in one saved value; each kind's stacks grey until it is ticked
+ns.Restock = { Refresh = record("restock") }
+assert(row("qol.restock"):Get() == "none" and row("qol.restockAmmo"):IsDisabled())
+set("qol.restock", "reagents,ammo")
+assert(setting("tweaks.restock") == "reagents,ammo" and calls.restock == 1)
+assert(not row("qol.restockAmmo"):IsDisabled() and not row("qol.restockReagents"):IsDisabled() and row("qol.restockWater"):IsDisabled())
+set("qol.restock", "none")
+assert(setting("tweaks.restock") == "none" and row("qol.restock").resetValue() == "none")
+ns.Restock = nil
+-- Best Item Macros: a tick asks for the macro on the cursor
+do
+    local ticked
+    ns.SmartMacros = { Apply = function(now) ticked = now end }
+    set("qol.smartMacros", "health,bandage")
+    assert(setting("tweaks.smartMacros") == "health,bandage" and ticked == true)
+    set("qol.smartMacros", "none")
+    assert(setting("tweaks.smartMacros") == "none" and row("qol.smartMacros").resetValue() == "none")
+    ns.SmartMacros = nil
+end
+-- Space and Number Keys in NPC Dialogs, off at first, each on its own; Upkeep's two newest choices
+ns.QuestRewards = { Apply = record("dialogKeys") }
+assert(not row("qt.dialogSpace"):Get() and not row("qt.dialogNumbers"):Get())
+set("qt.dialogSpace", true)
+assert(setting("objectivetracker.dialogSpace") == true and not setting("objectivetracker.dialogNumbers") and calls.dialogKeys == 1)
+set("qt.dialogSpace", false)
+set("qt.dialogNumbers", true)
+assert(setting("objectivetracker.dialogNumbers") == true and calls.dialogKeys == 3)
+set("qt.dialogNumbers", false)
+ns.QuestRewards = nil
+do
+    local was = row("br.upkeepPick"):Get()
+    set("br.upkeepPick", "training,talents")
+    assert(setting("auras.reminder.training") and setting("auras.reminder.talents") and row("br.upkeepPick"):Get() == "training,talents")
+    set("br.upkeepPick", was)
+    assert(not setting("auras.reminder.training"))
+end
 -- (12-18) the fade choice is Stop Fading While Moving: its own saved switch, not the old tweaks.mapFade
 set("qol.worldMap", "fade")
 assert(setting("tweaks.mapNoFade") == true and setting("tweaks.mapFade") == nil and row("qol.worldMap"):Get() == "fade")
@@ -393,6 +463,10 @@ set("uf.main", true)
 assert(row("uf.main"):Get() and setting("unitframes.units.focus.enabled") and setting("unitframes.units.pet.enabled"))
 set("rb.timer", true)
 assert(row("rb.timer"):Get() and calls.timers == 1)
+assert(ns.Settings.pending["rb.timer"], "off at login: the bar is made by a reload")
+set("rb.timer", false)
+assert(not ns.Settings.pending["rb.timer"], "off works at once")
+set("rb.timer", true)
 assert(row("uf.font.target_names").pageHidden())
 row("uf.font.target_names").beforeJump()
 assert(not row("uf.font.target_names").pageHidden() and row("uf.font.player_names").pageHidden())
@@ -556,6 +630,9 @@ do
         sounds:Set(sounds.slotToggle("guild", "toast"))
         assert(#played == 2, "the same pick again: nothing")
         assert(sounds.boxText() == "Whispers, Guild, Raid Leader", sounds.boxText())
+        -- a shared sound's whole name is kept, whatever is in it
+        sounds:Set(sounds.slotToggle("guild", "lsm:Bell 2 (loud)"))
+        assert(setting("chat.guildSound") == "lsm:Bell 2 (loud)", tostring(setting("chat.guildSound")))
         sounds:Set("whisper=off;guild=off;leader=off")
         assert(sounds.boxText() == ns.L["Off"] and mutes >= 3)
         sounds:Set(before)
@@ -669,7 +746,7 @@ end
 -- (the helpers from Quality of Life, same saved values): greyed in the Gamepad UI
 do
     local got = PageOrder("qt", "behaviour", "^qt%.", "qt.quests")
-    assert(got == "qt.sort qt.completeSound qt.completedLast| qt.focusedFirst| qt.untracked| qt.hideFinished| qt.collapseCompleted| qt.keepFocus| qt.autoAcceptQuests| qt.autoTurnInQuests| qt.questLevelWindow| qt.questLevelNpc|", got)
+    assert(got == "qt.sort qt.completeSound qt.completedLast| qt.focusedFirst| qt.untracked| qt.hideFinished| qt.collapseCompleted| qt.keepFocus| qt.autoAcceptQuests| qt.autoTurnInQuests| qt.questLevelWindow| qt.questLevelNpc| qt.dialogSpace| qt.dialogNumbers|", got)
     -- Quest Complete Sound: the chat's alert list (Off first); a pick and the speaker play it (default: core-profile-lifecycle)
     do
         local sound, played = row("qt.completeSound"), {}
@@ -728,6 +805,9 @@ do
     assert(row("br.groupSize"):Get() == "solo,party,raid" and row("br.groupSize"):ResetValue() == "solo,party,raid")
     set("br.groupSize", "party,raid")
     assert(setting("auras.reminder.showSolo") == false and setting("auras.reminder.showRaid") == true)
+    assert(row("br.groupSize").choices[1] == "none")
+    set("br.groupSize", "none")
+    assert(row("br.groupSize"):Get() == "none" and setting("auras.reminder.showParty") == false)
     set("br.groupSize", "solo,party,raid")
     -- Hide: None first; the saved hide switches
     assert(row("br.hideWhere"):Get() == "none" and row("br.hideWhere").choices[1] == "none")
@@ -767,12 +847,17 @@ do
     local got = {}
     for _, section in ipairs(S.modules.qol:Sections("gameplay")) do got[#got + 1] = section.key end
     assert(table.concat(got, " ") == "qol.other qol.mapMail qol.combat", table.concat(got, " "))
+    -- Bags & Looting > Bank & Vendor: the bank window, Vendor, Restock
+    got = {}
+    for _, section in ipairs(S.modules.bl:Sections("bank")) do got[#got + 1] = section.key end
+    assert(table.concat(got, " ") == "bl.bankWindow qol.vendor qol.restocking", table.concat(got, " "))
+    assert(PageOrder("bl", "bank", "%.", "qol.vendor"):find("qol.setBuyBack| qol.setSellGuard", 1, true), "the set switches share a line")
 end
--- Quality of Life > Gameplay > Combat: Scrolling Combat Text, off at first, asking for a reload; its font
+-- Quality of Life > Gameplay > Combat: the set for each talent group, then Scrolling Combat Text, off at first, asking for a reload; its font
 -- greys while it is off, and has no size (each box has its own, in Edit Mode)
 do
     local got = PageOrder("qol", "gameplay", "%.", "qol.combat")
-    assert(got == "qol.scrollingText", got)
+    assert(got == "qol.setPrimary| qol.setSecondary| qol.scrollingText", got)
     local text = row("qol.scrollingText")
     assert(text.path == "tweaks.scrollingText" and text.reload and not text:Get())
     assert(row("qol.font.scrollingText.face"):IsDisabled() and S.rows["qol.font.scrollingText.size"] == nil)

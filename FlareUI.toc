@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: FlareUI
-## Version: 7.4
+## Version: 7.4.6
 ## Author: Malkkav
 ## X-Curse-Project-ID: 1718307
 ## X-Wago-ID: O67bb0N3
@@ -86,9 +86,14 @@ Modules\ResourceBars.lua
 Modules\FlightDestinations.lua
 Modules\MapReveal.lua
 Modules\MapRevealData.lua
+Modules\MapPinsData.lua
+Modules\MapPins.lua
+Modules\DungeonMaps.lua
+Modules\DungeonMapsData.lua
 Modules\Totems.lua
 Modules\Auras.lua
 Modules\CooldownManager.lua
+Modules\TrainerSpells.lua
 Modules\BuffReminders.lua
 Modules\Minimap.lua
 Modules\MinimapBag.lua
@@ -98,9 +103,13 @@ Modules\MinimapDurability.lua
 Modules\TweaksCVars.lua
 Modules\Tweaks.lua
 Modules\CharacterEnchants.lua
+Modules\SmartMacrosData.lua
+Modules\SmartMacros.lua
 Modules\Nameplates.lua
 Modules\NameplateExtras.lua
 Modules\JunkDelete.lua
+Modules\Restock.lua
+Modules\EquipmentSets.lua
 Modules\RestedXP.lua
 Modules\Fishing.lua
 Modules\Bags.lua
@@ -113,6 +122,7 @@ Modules\ZoneText.lua
 Modules\Tooltips.lua
 Modules\ItemStats.lua
 Modules\ObjectiveTracker.lua
+Modules\QuestRewards.lua
 Modules\DataBar.lua
 Modules\RadialMenu.lua
 

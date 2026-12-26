@@ -80,7 +80,12 @@ env.EventRegistry = env.CreateFrame("Frame")
 env.EditModeManagerFrame = env.CreateFrame("Frame", nil, env.UIParent)
 env.EditModeManagerFrame:Hide()
 env.UnitAffectingCombat = function() return ui.combat == true end
-env.UnitName = function() return "Juniper" end
+env.UnitName = function() return "Juniper", "Vale" end
+-- (as Core.lua: the surname only when asked for)
+ns.UnitDisplayName = function(unit, _, full, gameName)
+    local name, surname = env.UnitName(unit)
+    return full == true and gameName == true and name .. " " .. surname or name
+end
 env.UnitClass = function() return "Mage", "MAGE" end
 env.UnitExists = function() return false end
 env.IsInGroup = function() return false end
@@ -252,6 +257,7 @@ meterUI.DrawSample(sample, "damage")
 assert(damageRow:GetValue():GetText() == "1920000")
 meterUI.DrawSample(sample, "threat")
 assert(sample.ThreatView.frame:IsShown() and not sample.DamageView.frame:IsShown())
+assert(sample.ThreatView.rows[2]:GetName():GetText() == "2. Juniper Vale", "full names, as the damage rows")
 assert(sample.ThreatView.rows[1]:GetValue():GetText():find("  104%", 1, true), "the tank's percent is its threat against second place")
 assert(sample.ThreatView.rows[1]:GetValue():GetText():find("^10000  "), "the threat as the game gives it, not /100 (12-21)")
 -- Pull Warning Sound: the pick goes to the shared player (Modules/Chat.lua), once as you near the pull
@@ -341,6 +347,35 @@ meterUI:ApplyVisibility()
 tick(0.25)
 assert(meter:GetAlpha() == 1)
 
+-- Never: gone at once, whatever its Fade Delay and Faded Opacity, also under the pointer; Edit Mode still shows it
+visibility.wanted, visibility.mouseover, visibility.min, visibility.delay = false, nil, 25, 5
+visibility.GetShow = function() return "never" end
+meter.mouseOver = true
+meterUI:ApplyVisibility()
+assert(not meter:IsShown(), "no Fade Delay, no Faded Opacity")
+env.EditModeManagerFrame:Show()
+meterUI:ApplyVisibility()
+assert(meter:IsShown() and meter:GetAlpha() == 1)
+env.EditModeManagerFrame:Hide()
+meterUI:ApplyVisibility()
+assert(not meter:IsShown(), "Edit Mode closed: gone at once")
+meter:UpdateShownState()
+ui:flushTimers()
+tick(1)
+assert(not meter:IsShown(), "Blizzard's own check doesn't bring it back")
+-- any other choice keeps its Fade Delay
+visibility.GetShow = function() return "combat" end
+visibility.wanted, visibility.min, meter.mouseOver = true, 0, false
+meterUI:ApplyVisibility()
+tick(0.25)
+visibility.wanted = false
+meterUI:ApplyVisibility()
+assert(meter:IsShown() and meter:GetAlpha() == 1, "Fade Delay: still up")
+visibility.GetShow, visibility.wanted, visibility.min, visibility.delay = nil, true, 25, nil
+meterUI:ApplyVisibility()
+tick(0.25)
+assert(meter:IsShown() and meter:GetAlpha() == 1)
+
 ui.combat = true
 meterUI.SetThreatWindow(true)
 assert(not env.FlareUI_ThreatMeter and meterUI.threatPlacePending)
@@ -393,6 +428,43 @@ do
     db.threatWindow = wasWindow
     ui.time = (ui.time or 100) + 0.5
     meterUI:Refresh()
+end
+-- a window being dragged hides the pointer's answer from addons: read as "not over it"
+do
+    local access, over, hidden = env.canaccessvalue, meter.IsMouseOver, {}
+    env.canaccessvalue = function(v) return v ~= hidden end
+    meter.IsMouseOver = function() return hidden end
+    assert(not meterUI.Over(meter) and meterUI.FadeMouse() == false)
+    meter.IsMouseOver, env.canaccessvalue = over, access
+end
+-- the Meter tab: the chat's alpha changes while the meter still fades in, and the meter ends at the new one
+do
+    local chatFrame, wasAlpha, wasShown = env.ChatFrame1, meter:GetAlpha(), meter:IsShown()
+    ns.db.profile.chat = { enabled = true }
+    env.ChatFrame1 = env.CreateFrame("Frame", nil, env.UIParent)
+    env.ChatFrame1.FlareUI_Skin = env.CreateFrame("Frame", nil, env.ChatFrame1)
+    env.ChatFrame1.FlareUI_TargetAlpha = 0.5
+    db.chatTab, db.chatTabOpen = true, ""
+    ns.Conditions = { Set = function() return {} end }
+    meterUI:ApplyVisibility()
+    meter:SetAlpha(0)
+    meterUI:SetChatTab(true)
+    assert(meterUI:ChatTabAvailable() and meterUI.chatTabActive and meter:GetAlpha() < 0.5, "fading in")
+    env.ChatFrame1.FlareUI_TargetAlpha = 1
+    meterUI:SetChatTabAlpha(1)
+    for _ = 1, 30 do
+        for _, frame in ipairs(ui.widgets) do
+            local update = frame:IsShown() and frame.GetScript and frame:GetScript("OnUpdate")
+            if update and frame.stageHold == nil and frame.restWait then update(frame, 0.1) end
+        end
+    end
+    assert(meter:GetAlpha() == 1, "at the chat's alpha: " .. meter:GetAlpha())
+    ui:flushTimers()
+    db.chatTab, db.chatTabOpen, ns.db.profile.chat, env.ChatFrame1 = nil, nil, nil, chatFrame
+    meterUI:ApplyVisibility()
+    meter:SetAlpha(wasAlpha)
+    meter:SetShown(wasShown)
+    ui:flushTimers()
 end
 -- a row whose fill is Blizzard's atlas again gets the chosen Bar Texture back
 do
@@ -607,6 +679,33 @@ do
     assert(not redraw(), "faded out itself: only marked")
     solo:SetAlpha(1)
     assert(redraw())
+    -- a live list: full names, as the damage rows
+    local was = {}
+    for name, fn in pairs({ UnitExists = function(unit) return unit == "player" or unit == "target" end,
+        UnitIsDeadOrGhost = function() return false end, UnitCanAttack = function() return true end,
+        UnitIsUnit = function(a, b) return a == b end,
+        UnitDetailedThreatSituation = function() return true, 3, 100, 100, 5000 end }) do
+        was[name] = env[name] or false
+        env[name] = fn
+    end
+    -- (the row template's own setters)
+    local create = env.CreateFrame
+    env.CreateFrame = function(kind, name, parent, template)
+        local frame = create(kind, name, parent, template)
+        if template == "DamageMeterEntryTemplate" then
+            local bar, texts = create("StatusBar", nil, frame), { name = frame:CreateFontString(), value = frame:CreateFontString() }
+            local icon = frame:CreateTexture()
+            for _, key in ipairs({ "SetBarHeight", "SetTextScale", "SetShowBarIcons", "SetStyle", "SetUseClassColor" }) do frame[key] = function() end end
+            frame.GetStatusBar, frame.GetIcon = function() return bar end, function() return icon end
+            frame.GetName, frame.GetValue = function() return texts.name end, function() return texts.value end
+        end
+        return frame
+    end
+    assert(redraw())
+    env.CreateFrame = create
+    assert(ui:find(function(w) return w.GetText and w:GetText() == "1. Juniper Vale" end), "the live rows too")
+    for name, fn in pairs(was) do env[name] = fn or nil end
+    assert(redraw())
     meter:SetAlpha(alpha)
 end
 env.FlareUI_ToggleThreatMeter()
@@ -720,12 +819,13 @@ do
     DM.CheckBlizzardVisibility()
     assert(shown == 1, "once per session: " .. shown)
     if shown == 1 then assert(ns.Dialogs.FLAREUI_METER_VISIBILITY.text:find("Transparency: 100%", 1, true)) end
-    -- (kylie 12-18) it never opens Edit Mode itself: its yes is Don't Show Again, Escape is Okay
+    -- (kylie 12-18) it never opens Edit Mode itself: its yes is Okay, Don't Show Again a button of its own
     local opens = 0
     local oldOpen = ns.Settings and ns.Settings.OpenEditMode
     if ns.Settings then ns.Settings.OpenEditMode = function() opens = opens + 1 end end
     env.ShowUIPanel = function() opens = opens + 1 end
-    ns.Dialogs.FLAREUI_METER_VISIBILITY.OnAccept()
+    assert(not ns.Dialogs.FLAREUI_METER_VISIBILITY.OnAccept, "Okay silences nothing")
+    ns.Dialogs.FLAREUI_METER_VISIBILITY.OnAlt()
     assert(opens == 0 and db.visibilityNoWarn == true, "Don't Show Again, and no Edit Mode from here")
     db.visibilityNoWarn = nil
     if ns.Settings then ns.Settings.OpenEditMode = oldOpen end

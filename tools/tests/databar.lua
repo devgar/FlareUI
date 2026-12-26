@@ -1,4 +1,4 @@
--- The Data Bar (: the whole module, its settings page's saving and its click areas, with a fake Edit Mode).
+-- The Data Bar: the whole module, its settings page's saving and its click areas, with a fake Edit Mode).
 local ui = dofile("tools/tests/fixtures/settings-ui.lua").new()
 local env = ui.env
 local function noop() end
@@ -35,6 +35,9 @@ env.LibStub = function(name) return name == "FlareEditMode" and edit or media en
 
 local calls, cvars, minute = {}, {}, "9:41"
 local prof = { [1] = { "Mining", 11, 75, 150, 1, 10, 186 }, [2] = { "Smithing", 12, 150, 150, 1, 20, 164 }, [5] = { "Cooking", 13, 30, 75, 1, 30, 185 } }
+local held, skills = {}, {}
+env.GetInventoryItemID = function(_, slot) return held[slot] end
+env.C_SkillInfo = { GetSkillLineInfoByID = function(id) return skills[id] end }
 local hearth, cooldown = 6948, { 0, 0 }
 env.canaccessvalue = function(v) return v ~= "SECRET" end
 env.GetProfessions = function() return prof[1] and 1, prof[2] and 2, nil, nil, 5 end
@@ -57,7 +60,7 @@ env.Enum = { SpellBookSpellBank = { Player = 0 }, ForbiddenAspect = { ScriptedIn
 env.C_Texture = { GetAtlasInfo = function() return { width = 32, height = 41 } end }
 env.C_SpellBook = { GetSpellBookItemInfo = function(slot) return { spellID = slot * 100 } end }
 env.C_TradeSkillUI = { CanTradeSkillShowCraftingUI = function(id) return id == 2100 end }
-env.C_Item = { GetItemIconByID = function() return 5 end, GetItemCount = function() return hearth and 1 or 0 end }
+env.C_Item = { GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, id < 100 and 2 or 4, id % 100 end, GetItemIconByID = function() return 5 end, GetItemCount = function() return hearth and 1 or 0 end }
 env.GetMinimapZoneText = function() return "Deathknell" end
 env.GetZoneText, env.GetSubZoneText = function() return "Tirisfal Glades" end, function() return "Deathknell" end
 env.C_PvP = { GetZonePVPInfo = function() return "friendly" end }
@@ -102,9 +105,9 @@ local ns = {
     IsGamepadUI = function() return ui.gamepad == true end,
     Conditions = { Has = function(value, token) return ("," .. value .. ","):find("," .. token .. ",", 1, true) ~= nil end },
     Visibility = { Refresh = noop, GetShow = function() return show end },
-    XPBar = { SnapTarget = function() return 700, 14 end, Reputation = function() return calls.rep end,
+    XPBar = { SnapTarget = function() return 700, 14 end, Reputation = function(data) if data then return data.rep end return calls.rep end,
         TipLines = function(rep) env.GameTooltip:AddLine(rep.name) return true end },
-    Chat = { VolumeIcon = function() return "speaker" end,
+    Chat = { VolumeMenu = function(owner) calls.volume = owner end, VolumeIcon = function() return "speaker" end,
         VolumeTip = function() env.GameTooltip:AddLine(env.C_CVar.GetCVar("Sound_MasterVolume")) end },
     ObjectiveTracker = { C = { ART_TITLE = "t", ART_KNOB_IN = 2, ART_TITLE_LEFT = 1, ART_TITLE_RIGHT = 8, ART_FOOT_BAND = {}, ART_FOOT_Y = 2.5 },
         Build = { ArtReach = function() return 4 end, PlaceStrip = function() strips = true end, HideStrip = function() strips = false end } },
@@ -120,6 +123,7 @@ local ns = {
 }
 ns.db.global = { characters = { me = char } }
 ns.CharDB = function() return char end
+ns.IsPlayerSpell = function() return false end
 ns.XPBar.NoteXP = function() calls.noted = (calls.noted or 0) + 1 end
 ns.XPBar.Experience = function() return { name = "xp tip" } end
 ui:load("Modules/DataBar.lua", ns)
@@ -215,8 +219,10 @@ assert(bar.sides.left[1].icon:GetHeight() == 16 and bar.sides.right[4].icon:GetH
 local gameMenu = bar.sides.left[10]
 assert(not click("clickbutton1", env.MainMenuMicroButton) and gameMenu.clicksOn == true)
 ui.combat = true
+env.ERR_NOT_IN_COMBAT = "Not in combat"
+local toldOff = #ui.errors
 gameMenu:RunScript("OnMouseUp", "LeftButton")
-assert(not env.GameMenuFrame:IsShown())
+assert(not env.GameMenuFrame:IsShown() and #ui.errors == toldOff + 1, "refused, and says so")
 ui.combat = false
 gameMenu:RunScript("OnMouseUp", "LeftButton")
 assert(env.GameMenuFrame:IsShown())
@@ -265,6 +271,138 @@ prof = kept
 ui:emit("SKILL_LINES_CHANGED")
 assert(smith.track:IsShown(), "150 of 150: a trainer can take it further")
 assert(texts("center"):find("Mining|Smithing", 1, true))
+
+-- the hearthstone's right-click: the teleports you know, made of secure buttons
+do
+    local known, cell = {}, bar.sides.right[4]
+    ns.IsPlayerSpell = function(id) return known[id] == true end
+    env.C_Spell = { GetSpellName = function(id) return "Spell " .. id end, GetSpellTexture = function(id) return id end }
+    W.SetSpellByID = function(self, id) self.spell = id end
+    assert(click("item1", "item:6948").passes == "RightButton" and cell.clicksOn, "the right button is the cell's")
+    local function open() cell:RunScript("OnMouseUp", "RightButton") end
+    open()
+    assert(not D.travel.main, "nothing learned: no menu")
+    cell:RunScript("OnEnter")
+    assert(#(env.GameTooltip.lines or {}) == 0)
+    known[556] = true
+    cell:RunScript("OnEnter")
+    assert(env.GameTooltip.lines[1] == "Right-click: Teleports")
+    open()
+    local main, sub = D.travel.main, D.travel.sub
+    assert(main:IsShown() and #main.rows == 1 and main.rows[1]:GetAttribute("type") == "spell" and main.rows[1]:GetAttribute("spell") == 556)
+    assert(select(2, main:GetPoint()) == env.UIParent, "never anchored to the bar")
+    main.rows[1]:RunScript("OnEnter")
+    assert(env.GameTooltip.spell == 556)
+    main.rows[1]:RunScript("PostClick")
+    assert(not main:IsShown(), "cast: closed")
+    -- a mage: two sub-menus, only with what is learned
+    known = { [3561] = true, [1297659] = true, [10059] = true }
+    open()
+    assert(#D.TravelList() == 2 and main.rows[1].text:GetText() == "Teleports" and main.rows[2].text:GetText() == "Portals")
+    assert(main.rows[1]:GetAttribute("type") == nil and main.rows[1]:GetAttribute("spell") == nil and main.rows[1].arrow:IsShown())
+    main.rows[1]:RunScript("OnEnter")
+    assert(sub:IsShown() and sub.rows[1]:GetAttribute("spell") == 3561 and sub.rows[2]:GetAttribute("spell") == 1297659)
+    main.rows[1]:RunScript("PostClick")
+    assert(main:IsShown(), "a sub-menu's row casts nothing")
+    main.rows[2]:RunScript("OnEnter")
+    assert(sub.rows[1]:GetAttribute("spell") == 10059 and not sub.rows[2]:IsShown())
+    -- a press on it keeps it, one elsewhere closes it, one on the hearthstone doesn't open it again
+    main.mouseOver = true
+    D.travel.watch:RunScript("OnEvent", "GLOBAL_MOUSE_DOWN", "LeftButton")
+    assert(main:IsShown())
+    main.mouseOver, cell.mouseOver = false, true
+    D.travel.watch:RunScript("OnEvent", "GLOBAL_MOUSE_DOWN", "RightButton")
+    assert(not main:IsShown() and not sub:IsShown())
+    open()
+    assert(not main:IsShown())
+    cell.mouseOver = false
+    open()
+    assert(main:IsShown())
+    -- a fight closes it, and it stays closed in one
+    D.travel.watch:RunScript("OnEvent", "PLAYER_REGEN_DISABLED")
+    assert(not main:IsShown())
+    ui.combat = true
+    toldOff = #ui.errors
+    open()
+    assert(not main:IsShown() and #ui.errors == toldOff + 1, "refused, and says so")
+    ui.combat = false
+    known = {}
+end
+
+-- Secondary Professions and Weapon Skills: their own items
+do
+    local was = { db.left, db.center, db.right }
+    prof[3], prof[4] = nil, { "Fishing", 14, 300, 300, 1, 40, 356 }
+    env.GetProfessions = function() return prof[1] and 1, prof[2] and 2, nil, 4, 5 end
+    db.left, db.center, db.right = "weapons", "zone,clock,professions,secondary", "none"
+    held = { [16] = 7, [17] = 7, [18] = 2 }
+    skills = { [43] = { name = "Swords", rank = 60, maxRank = 120 }, [45] = { name = "Bows", rank = 300, maxRank = 300 },
+        [162] = { name = "Unarmed", rank = 5, maxRank = 120 } }
+    D:Refresh()
+    assert(texts("center"):find("Mining|Smithing|Cooking|Fishing", 1, true), "right of the main ones, only the learned: " .. texts("center"))
+    local cooking = bar.sides.center[5]
+    assert(cooking.item == "secondary" and cooking.skill == 0.4 and cooking.track:IsShown() and not bar.sides.center[6].track:IsShown())
+    assert(texts("left") == "Swords 60|Bows 300", "two swords are one skill: " .. texts("left"))
+    local main, ranged = bar.sides.left[1], bar.sides.left[3]
+    assert(main.skill == 0.5 and main.track:IsShown() and not ranged.track:IsShown())
+    main:RunScript("OnEnter")
+    assert(table.concat(env.GameTooltip.lines, ";") == "Weapon Skills;Swords=60 / 120;Unarmed=5 / 120;Bows=300 / 300")
+    main:RunScript("OnLeave")
+    skills[43].rank = 61
+    ui:emit("SKILL_LINES_CHANGED")
+    assert(texts("left") == "Swords 61|Bows 300")
+    -- Cat and bear forms: Feral Combat in place of the weapons; other forms keep them
+    skills[3014] = { name = "Feral Combat", rank = 260, maxRank = 265 }
+    local form = 1
+    env.GetShapeshiftFormID = function() return form end
+    ui:emit("UPDATE_SHAPESHIFT_FORM")
+    assert(texts("left") == "Feral Combat 260", "cat form: " .. texts("left"))
+    form = 3
+    ui:emit("UPDATE_SHAPESHIFT_FORM")
+    assert(texts("left") == "Swords 61|Bows 300", "travel form: " .. texts("left"))
+    form = 8
+    skills[3014] = nil
+    ui:emit("UPDATE_SHAPESHIFT_FORM")
+    assert(texts("left") == "Swords 61|Bows 300", "no such skill: the weapons")
+    env.GetShapeshiftFormID = nil
+    held = { [17] = 106 }   -- a shield is no weapon, an empty main hand is
+    ui:emit("PLAYER_EQUIPMENT_CHANGED")
+    assert(texts("left") == "Unarmed 5")
+    skills[162].rank = "SECRET"
+    ui:emit("SKILL_LINES_CHANGED")
+    assert(texts("left") == "", "can't be read: left out")
+    -- the centre gives way where it would run into the right side
+    db.right, db.fullWidth, db.width = "durability,bags,gold,hearthstone", false, 1000
+    D:Refresh()
+    local width, last, first = bar:GetWidth(), bar.sides.center[6], bar.sides.right[1]
+    assert(last:GetLeft() + last.width <= first:GetLeft() + 0.01, "no overlap")
+    db.width = 420
+    D:Refresh()
+    last, first = bar.sides.center[6], bar.sides.right[1]
+    assert(bar:GetWidth() < width and last:GetLeft() + last.width <= first:GetLeft() + 0.01 or bar.sides.center[1]:GetLeft() >= 10)
+    db.fullWidth, db.width = true, 1000
+    -- a rogue's Lockpicking: after the secondary professions, with its line, and in the list
+    assert(not texts("center"):find("Lockpicking"), "not a rogue: nothing")
+    skills[633] = { name = "Lockpicking", rank = 75, maxRank = 150 }
+    ui:emit("SKILL_LINES_CHANGED")
+    assert(texts("center"):find("Cooking|Fishing|Lockpicking", 1, true), texts("center"))
+    local lock
+    for _, cell in ipairs(bar.sides.center) do if cell.item == "secondary" and cell.skill == 0.5 then lock = cell end end
+    assert(lock and lock.track:IsShown())
+    lock:RunScript("OnEnter")
+    assert(table.concat(env.GameTooltip.lines, ";"):find("Lockpicking=75 / 150", 1, true))
+    lock:RunScript("OnLeave")
+    skills[633] = nil
+    -- a mage's Comprehension, the same way
+    skills[3012] = { name = "Comprehension", rank = 30, maxRank = 75 }
+    ui:emit("SKILL_LINES_CHANGED")
+    assert(texts("center"):find("Cooking|Fishing|Comprehension", 1, true), texts("center"))
+    skills[3012] = nil
+    prof[4] = nil
+    env.GetProfessions = function() return prof[1] and 1, prof[2] and 2, nil, nil, 5 end
+    db.left, db.center, db.right = was[1], was[2], was[3]
+    D:Refresh()
+end
 
 -- the settings: ticking keeps the order, an item sits in one section only
 D.SetItems("center", "clock,fps,gold")
@@ -323,6 +461,7 @@ edit.move(bar, "Modern", "TOP", 40.4, -3.6)
 assert(bar:GetPoint() == "TOP" and select(4, bar:GetPoint()) == 0 and select(5, bar:GetPoint()) == -4)
 edit.rows[4].set(nil, false)
 assert(bar:GetWidth() == 1000 and select(4, bar:GetPoint()) == 40 and not edit.rows[2].hidden() and edit.refreshed)
+assert(edit.rows[2].name == "Width" and edit.rows[2].valueStep == 1, "Width moves by 1, as on every frame")
 assert(select(1, edit.snap(bar)) == 700)
 edit.rows[2].set(nil, 640)
 edit.rows[3].set(nil, 36)
@@ -481,6 +620,43 @@ do
     calls.rep.capped = true
     ui:emit("UPDATE_FACTION")
     assert(cell.text:GetText() == "Argent Dawn" and not cell.track:IsShown())
+    -- right-click: your factions by group; a closed group is read and closed again, inactive ones left out
+    local open, watched, menu = false, 72, {}
+    local function list()
+        local rows = { { name = "Alliance", isHeader = true, factionID = 469 }, { name = "Stormwind", factionID = 72, rep = { standing = "Friendly", value = 4500, max = 6000 } },
+            { name = "Other", isHeader = true, isCollapsed = not open, factionID = 0 } }
+        if open then
+            rows[4] = { name = "Argent Dawn", factionID = 529, rep = { standing = "Exalted", value = 1, max = 1, capped = true } }
+            rows[5] = { name = "Old Friends", factionID = 9, inactive = true }
+        end
+        return rows
+    end
+    env.C_Reputation = {
+        GetNumFactions = function() return #list() end,
+        GetFactionDataByIndex = function(i) return list()[i] end,
+        IsFactionActive = function(i) return not list()[i].inactive end,
+        ExpandFactionHeader = function(i) assert(i == 3) open = true end,
+        CollapseFactionHeader = function(i) assert(i == 3) open = false end,
+        GetWatchedFactionData = function() return watched ~= 0 and { factionID = watched } or nil end,
+        SetWatchedFactionByID = function(id) watched = id end,
+    }
+    local util, numbers = env.MenuUtil, env.BreakUpLargeNumbers
+    env.BreakUpLargeNumbers = tostring
+    env.MenuUtil = { CreateContextMenu = function(_, build)
+        build(nil, { SetScrollMode = function() end, CreateTitle = function() end,
+            CreateRadio = function(_, name, on, pick, id) menu[#menu + 1] = { name = name, on = on, pick = pick, id = id } end })
+    end }
+    cell:RunScript("OnMouseUp", "RightButton")
+    assert(#menu == 3 and not open, "three rows, and the closed group closed again")
+    assert(menu[1].id == 0 and menu[2].id == 72 and menu[3].id == 529)
+    assert(menu[2].name == "Stormwind |cff999999Friendly 4500 / 6000|r", "each faction shows its numbers")
+    assert(menu[3].name == "Argent Dawn |cff999999Exalted|r", "the top standing has none")
+    assert(menu[2].on(72) and not menu[1].on(0))
+    menu[3].pick(529)
+    assert(watched == 529)
+    menu[1].pick(0)
+    assert(menu[1].on(0), "None tracks nothing")
+    env.MenuUtil, env.BreakUpLargeNumbers = util, numbers
 end
 -- Volume: a click mutes and brings back, the wheel goes 5% at a time and stops at the ends
 do
@@ -500,6 +676,8 @@ do
     volume = "0.98"
     cell:RunScript("OnMouseWheel", 1)
     assert(volume == "1")
+    cell:RunScript("OnMouseUp", "RightButton")
+    assert(calls.volume == cell and volume == "1", "right-click: the volume panel, no mute")
     cell:RunScript("OnLeave")
 end
 
@@ -604,6 +782,38 @@ bar.sides.left[1]:RunScript("OnEnter")
 assert(table.concat(env.GameTooltip.lines, ";") == "Latency (Home)=32 ms;Latency (World)=40 ms")
 bar.sides.left[1]:RunScript("OnLeave")
 
+-- a font file that comes in after the bar was laid out: its text is another width, so everything is placed again
+do
+    ns.FontRedraw = { AFTER_LOAD = { 2, 10 } }
+    db.left, db.center = "fps,latency", "zone,clock"
+    D:Refresh()
+    ui:flushTimers()
+    local build, builds = D.Build, 0
+    D.Build = function() builds = builds + 1 return build() end
+    ui:emit("PLAYER_ENTERING_WORLD")
+    ui:flushTimers()
+    assert(builds == 0, "same widths: nothing to do")
+    local width, zone = W.GetUnboundedStringWidth, bar.sides.center[1]
+    local fps, was = bar.sides.left[1], zone:GetWidth()
+    local function wide(self) return width(self) * 2 end
+    ui:emit("PLAYER_ENTERING_WORLD")
+    W.GetUnboundedStringWidth = wide
+    ui:flushTimers()
+    assert(zone:GetWidth() > was and fps:GetWidth() >= 2 * 6 * #"888 fps" and fps.text:GetText() == "60 fps", "measured again")
+    assert(builds == 1, "once, not at both looks: " .. builds)
+    -- read again before the look: the text is right by then, its sample is not
+    W.GetUnboundedStringWidth, builds, db.center = width, 0, "none"
+    D:Refresh()
+    ui:flushTimers()
+    builds, W.GetUnboundedStringWidth = 0, wide
+    ui:emit("PLAYER_ENTERING_WORLD")
+    ui:flushTimers()
+    assert(builds == 1 and fps:GetWidth() >= 2 * 6 * #"888 fps", "the sample is measured again")
+    W.GetUnboundedStringWidth, D.Build, ns.FontRedraw = width, build, nil
+    db.left, db.center = "latency", "clock"
+    D:Refresh()
+end
+
 -- the Gamepad UI: values only, no click areas
 ui.gamepad = true
 local rule = D.clicks.holder.rule
@@ -632,5 +842,51 @@ do
     rows["db.right"].set("bags,xp")
     assert(db.right == "bags,xp")
     rows["db.border"].apply()
+end
+-- the equipment set: its texts and menus come from EquipmentSets.lua
+do
+    local asked = {}
+    ns.EquipmentSets = { BarText = function() return "Tank 15/16" end, BarIcon = function(icon) icon:SetTexture(7) return true end,
+        BarTip = function() asked.tip = true end, WearMenu = function(c) asked.wear = c end, SaveMenu = function(c) asked.save = c end }
+    local unit, cell = ns.DataBar.UNITS.equipment[1], { icon = env.UIParent:CreateTexture() }
+    assert(unit.text() == "Tank 15/16" and unit.icon(cell) == true)
+    unit.tip(cell) unit.press(cell) unit.menu(cell)
+    assert(asked.tip and asked.wear == cell and asked.save == cell, "click changes the set, right-click saves to one")
+end
+-- behind the rest of the interface, its click areas with it
+assert(bar:GetFrameStrata() == "BACKGROUND" and D.clicks.holder:GetFrameStrata() == "BACKGROUND")
+-- the spec: the tree with the most points, both talent groups on the tooltip, a click for the talents
+do
+    local unit, cell = D.UNITS.spec[1], { icon = env.UIParent:CreateTexture() }
+    assert(unit.text() == "Spec" and unit.icon(cell) == false, "no talents to read: the item's own name")
+    local active, groups, gamepad = 1, 2, ns.IsGamepadUI
+    ns.IsGamepadUI = function() return false end
+    local points = { [101] = { 11, 0, 20 }, [102] = { 0, 0, 0 } }
+    env.GetNumSpecGroups = function() return groups end
+    env.C_SpecializationInfo = { GetActiveSpecGroup = function() return active end,
+        GetCombatConfigIDForSpecGroup = function(group) return 100 + group end }
+    env.C_Traits = { GetConfigInfo = function() return { treeIDs = { 5 } } end,
+        GetGroupDisplayInfoByTreeID = function()
+            return { { groupID = 3, orderIndex = 3, displayName = "Frost", icon = 33 }, { groupID = 1, orderIndex = 1, displayName = "Arcane", icon = 11 },
+                { groupID = 2, orderIndex = 2, displayName = "Fire", icon = 22 } }
+        end,
+        GetGroupCurrencyInfo = function(config, ids)
+            local list = {}
+            for i, id in ipairs(ids) do list[i] = { traitNodeGroupID = id, currencyInfos = { { spent = points[config][id] } } } end
+            return list
+        end }
+    assert(unit.text() == "Frost" and unit.icon(cell) == true and cell.icon:GetTexture() == 33)
+    env.GameTooltip:ClearLines()
+    unit.tip(cell)
+    assert(table.concat(env.GameTooltip.lines, ";") == "Spec;Frost=11 / 0 / 20;None=0 / 0 / 0;Click: Talents", table.concat(env.GameTooltip.lines, ";"))
+    groups = 1
+    env.GameTooltip:ClearLines()
+    unit.tip(cell)
+    assert(#env.GameTooltip.lines == 3, "no dual spec: one line")
+    active = 2
+    assert(unit.text() == "Spec" and unit.icon(cell) == false, "no points spent")
+    env.TalentMicroButton = env.TalentMicroButton or env.CreateFrame("Button")
+    assert(unit.clicks().clickbutton1 == env.TalentMicroButton)
+    ns.IsGamepadUI = gamepad
 end
 print("PASS: data bar items, clock, click areas, fading, Edit Mode, borders and settings")

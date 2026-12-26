@@ -411,6 +411,17 @@ assert(watched[21] and not watched[22] and not watched[999] and watchChanges[1] 
 assert(#focusChanges == 3 and focused == 21, "apply only the latest deferred focus")
 event("PLAYER_REGEN_ENABLED")
 assert(#watchChanges == 1 and #focusChanges == 3)
+-- a focus asked for in a fight on a quest handed in meanwhile is dropped
+do
+    local find = env.C_QuestLog.GetLogIndexForQuestID
+    ui.combat = true
+    ot.SetFocus(11)
+    env.C_QuestLog.GetLogIndexForQuestID = function(id) if id ~= 11 then return find and find(id) or 1 end end
+    ui.combat = false
+    event("PLAYER_REGEN_ENABLED")
+    assert(#focusChanges == 3 and focused == 21, "a quest no longer in the log isn't focused")
+    env.C_QuestLog.GetLogIndexForQuestID = find
+end
 click("Local Untracked", "RightButton")
 menu["Track Quest"].run()
 assert(watched[23])
@@ -654,6 +665,79 @@ env.QuestMapFrame.DetailsFrame.questID = 21
 env.QuestMapFrame.DetailsFrame:Show()
 picker:RunScript("PreClick")
 assert(picker:GetAttribute("clickbutton") == back)
+-- BINDS: every click does what it is set to; the ones set to Open Quest go through Blizzard's own buttons
+do
+    local ran = {}
+    local was = {}
+    for action, fn in pairs(ot.CLICK_ACTIONS) do
+        was[action] = fn
+        ot.CLICK_ACTIONS[action] = function(questID) ran[#ran + 1] = action .. questID end
+    end
+    local patrol = assert(lineContains("Patrol Moonbrook"))
+    local function press(button, fixed)
+        ran = {}
+        if fixed then ot.Pad.LineClick(patrol, button) else patrol:GetScript("OnClick")(patrol, button) end
+        return table.concat(ran, " ")
+    end
+    -- the overlay's click: what its PreClick and PostClick leave to the line, and what it hands to Blizzard
+    local function over(button)
+        ran = {}
+        secure:RunScript("PreClick", button)
+        secure:RunScript("PostClick", button)
+        return table.concat(ran, " ")
+    end
+    -- nothing saved: the clicks the tracker always had
+    assert(press("LeftButton") == "open21" and press("RightButton") == "menu21" and press("MiddleButton") == "collapse21")
+    ui.shift = true
+    assert(press("LeftButton") == "track21")
+    ui.shift, ui.control = false, true
+    assert(press("LeftButton") == "focus21")
+    ui.control = false
+    ot.ShowSecureClick(patrol)
+    assert(secure:GetAttribute("clickbutton1") == nativeHeader and not secure:GetAttribute("type2")
+        and not secure:GetAttribute("type3") and not secure:GetAttribute("ctrl-type1"))
+    assert(over("LeftButton") == "" and over("RightButton") == "menu21")
+
+    db.clickLeft, db.clickRight, db.clickMiddle, db.clickCtrl, db.clickShift = "focus", "open", "open", "open", "wowhead"
+    ot.ShowSecureClick(patrol)
+    assert(not secure:GetAttribute("type1") and not secure:GetAttribute("clickbutton1"))
+    assert(secure:GetAttribute("ctrl-type1") == "click" and secure:GetAttribute("ctrl-clickbutton1") == nativeHeader)
+    assert(over("LeftButton") == "focus21")
+    -- a right or middle click on Blizzard's header would open its menu: the picker clicks it with the left button
+    assert(over("RightButton") == "" and secure:GetAttribute("type2") == "macro"
+        and secure:GetAttribute("macrotext2") == "/click FlareUIQuestPick")
+    assert(over("MiddleButton") == "" and secure:GetAttribute("macrotext3") == "/click FlareUIQuestPick")
+    picker:RunScript("PreClick")
+    assert(picker:GetAttribute("clickbutton") == nativeHeader)
+    ui.control = true
+    assert(over("LeftButton") == "", "Ctrl opens it")
+    ui.control, ui.shift = false, true
+    assert(over("LeftButton") == "wowhead21" and over("RightButton") == "open21", "no secure click with Shift held")
+    ui.shift = false
+    -- a quest Blizzard's tracker has no header for: the log's own list, from a right click too
+    ot.ShowSecureClick(guard)
+    secure:RunScript("PreClick", "RightButton")
+    assert(secure:GetAttribute("macrotext2"):find("FlareUIQuestPick\n/click FlareUIQuestPick", 1, true) and picker.header == nil)
+    -- the controller's press keeps the default clicks
+    assert(press("LeftButton") == "focus21" and press("LeftButton", true) == "open21")
+
+    -- no click opens quests: the overlay stays away; None does nothing; Shift can't be Open Quest
+    db.clickRight, db.clickMiddle, db.clickCtrl, db.clickShift = "none", "link", "none", "open"
+    ot.ShowSecureClick(patrol)
+    assert(not secure:IsShown() and press("RightButton") == "" and press("MiddleButton") == "link21")
+    assert(ot.ClickAction("clickShift") == "track")
+    db.clickLeft, db.clickRight, db.clickMiddle, db.clickCtrl, db.clickShift = nil, nil, nil, nil, nil
+    for action, fn in pairs(was) do ot.CLICK_ACTIONS[action] = fn end
+    -- the Gamepad UI: no menu, no text box
+    menu, dialog, pad = nil, nil, true
+    ot.CLICK_ACTIONS.menu(21, patrol)
+    ot.CLICK_ACTIONS.wowhead(21)
+    assert(not menu and not dialog)
+    pad = false
+    ot.CLICK_ACTIONS.wowhead(21)
+    assert(dialog[2]:find("quest=21", 1, true))
+    ot.ShowSecureClick(guard)
+end
 ui.combat = true
 ot.HideSecureClick()
 assert(secure:IsShown(), "a protected hover cannot hide in lockdown")
@@ -913,8 +997,128 @@ do
     env.Professions, env.C_TradeSkillUI.IsRecipeProfessionLearned = nil, nil
 end
 
+-- what a redraw shows is in the log's key: a quest that failed, a new next step, a bar that moved
+do
+    local renders, real = 0, ot.Render
+    ot.Render = function(self, ...) renders = renders + 1 return real(self, ...) end
+    local quest, percent, waypoint = env.C_QuestLog, env.GetQuestProgressBarPercent, env.C_QuestLog.GetNextWaypointText
+    event("QUEST_WATCH_LIST_CHANGED")
+    renders = 0
+    failed[21] = true
+    event("QUEST_LOG_UPDATE")
+    assert(renders == 1, "a quest that failed redraws")
+    failed[21] = nil
+    event("QUEST_LOG_UPDATE")
+    renders = 0
+    quest.GetNextWaypointText = function(id) return id == 21 and "Take the boat" or "" end
+    event("QUEST_LOG_UPDATE")
+    assert(renders == 1, "the focused quest's next step redraws")
+    objectives[21][1].finished = nil
+    env.GetQuestProgressBarPercent = function() return 80 end
+    event("QUEST_LOG_UPDATE")
+    assert(renders == 2, "a progress bar that moved redraws")
+    event("QUEST_LOG_UPDATE")
+    assert(renders == 2, "nothing new: no redraw")
+    env.GetQuestProgressBarPercent, quest.GetNextWaypointText, ot.Render = percent, waypoint, real
+    event("QUEST_LOG_UPDATE")
+end
+
+-- in a fight a second click on a quest's focus undoes the first, whichever way the first went
+do
+    local before = #focusChanges
+    ot.SetFocus(21)
+    before = #focusChanges
+    ui.combat = true
+    ot.Pad.ToggleFocus(21)
+    ot.Pad.ToggleFocus(21)
+    ui.combat = false
+    event("PLAYER_REGEN_ENABLED")
+    assert(focused == 21, "unfocused and focused again: still focused, got " .. tostring(focused))
+    ui.combat = true
+    ot.Pad.ToggleFocus(11)
+    ot.Pad.ToggleFocus(21)
+    ui.combat = false
+    event("PLAYER_REGEN_ENABLED")
+    assert(focused == 21, "the last quest clicked has the focus, got " .. tostring(focused))
+end
+
+-- a tracked recipe doesn't keep a quest item's charges from following the bags in a fight
+do
+    recipeTracked, db.showRecipes = true, true
+    ot:Render()
+    assert(item:IsShown() and item.count:GetText() == "2")
+    local info = env.GetQuestLogSpecialItemInfo
+    env.GetQuestLogSpecialItemInfo = function(logIndex) if logIndex == 2 then return "|Hitem:99|h[Beacon]|h", 2000, 4, false end end
+    ui.combat = true
+    event("BAG_UPDATE_DELAYED")
+    assert(item.count:GetText() == "4", "the charges follow, got " .. tostring(item.count:GetText()))
+    ui.combat = false
+    env.GetQuestLogSpecialItemInfo = info
+    event("PLAYER_REGEN_ENABLED")
+end
+
+-- hidden by Visibility Never with a timed quest: the once-a-second timer stops with the drawing
+do
+    questTimes[1] = { questID = 11, questTimer = 40 }
+    ot:Render()
+    local st = ot.Pad.Parts().state
+    assert(st.timerTicker, "a timer drawn runs the ticker")
+    ot:SetNever(true)
+    ot:Render()
+    assert(not st.timerTicker, "hidden: no ticker")
+    ot:SetNever(false)
+    assert(st.timerTicker, "shown again: the timer runs")
+end
+
 pad, db.padBlizzard = true, true
 assert(not ot:ShouldLoad())
 db.padBlizzard = false
 assert(ot:ShouldLoad())
+-- folding a quest twice in a fight leaves it as it was (what shows holds still until the fight ends)
+do
+    ot:ShouldLoad()
+    ot:Render()
+    local was = ot.Pad.IsCollapsed(21)
+    ui.combat = true
+    event("PLAYER_REGEN_DISABLED")
+    local said = {}
+    local errors = env.UIErrorsFrame
+    env.UIErrorsFrame = { AddMessage = function(_, text) said[#said + 1] = text end }
+    ot.Pad.ToggleCollapsed(21)
+    ot.Pad.ToggleCollapsed(21)
+    assert(said[1] == "This happens when the fight ends.", "a held click says so")
+    env.UIErrorsFrame = errors
+    ui.combat = false
+    event("PLAYER_REGEN_ENABLED")
+    assert(ot.Pad.IsCollapsed(21) == was, "folded and unfolded")
+end
+-- opened by hand in a dungeon: a fight closes it for the fight only
+do
+    local rules, instance, fighting, taxi = db.autoMinimize, env.IsInInstance, env.UnitAffectingCombat, env.UnitOnTaxi
+    local fight = false
+    db.autoMinimize = { dungeon = "minimize", combat = "minimize", taxi = "none" }
+    env.IsInInstance = function() return true, "party" end
+    env.UnitAffectingCombat = function() return fight end
+    env.UnitOnTaxi = function() return false end
+    local parts = ot.Pad.Parts()
+    parts.state.context = "world"
+    ot:SetMinimized(false)
+    ot:CheckContext()
+    assert(not parts.scroll:IsShown(), "closed on the way in")
+    ot:SetMinimized(false)
+    fight = true
+    ot:CheckContext()
+    assert(not parts.scroll:IsShown(), "closed in the fight")
+    fight = false
+    ot:CheckContext()
+    assert(parts.scroll:IsShown(), "open again as before the fight")
+    ot:SetMinimized(true)
+    fight = true
+    ot:CheckContext()
+    fight = false
+    ot:CheckContext()
+    assert(not parts.scroll:IsShown(), "closed by hand before the fight: stays closed")
+    db.autoMinimize, env.IsInInstance, env.UnitAffectingCombat, env.UnitOnTaxi = rules, instance, fighting, taxi
+    ot:SetMinimized(false)
+end
 print("PASS: quest tracker sorting, watch and focus, timers, recipes, auto-minimize and preview")

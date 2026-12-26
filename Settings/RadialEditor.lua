@@ -204,7 +204,9 @@ local function EntryDisplay(entry)
         local info = RM():ResolveEntry(entry)
         local name = (info and info.name) or (entry.id and C_Spell.GetSpellName(entry.id))
         if name then
-            return name .. RankText(entry, info) .. " |cff9d8462" .. CHEVRON .. L["party"] .. "|r", { texture = C_Spell.GetSpellTexture(entry.id) or FALLBACK_ICON }
+            -- (one that only works on yourself is a single button)
+            local party = info and not info.spread and "" or " |cff9d8462" .. CHEVRON .. L["party"] .. "|r"
+            return name .. RankText(entry, info) .. party, { texture = C_Spell.GetSpellTexture(entry.id) or FALLBACK_ICON }
         end
     end
     -- My Professions: its own name and mark, with how many professions it holds on this character
@@ -473,7 +475,7 @@ end, nil, L["No spells in your spellbook yet."])
 AddCategory("party", L["Party"], function()
     local out = {}
     ForEachBookSpell(function(spellID)
-        if C_Spell.IsSpellHelpful(spellID) then out[#out + 1] = { kind = "partycast", id = spellID } end
+        if C_Spell.IsSpellHelpful(spellID) and not RM().SelfOnly(spellID) then out[#out + 1] = { kind = "partycast", id = spellID } end
     end)
     return CollapseRanks(out)
 end, L["A button for you and each party member: aim at a person to cast on them."], L["No helpful spells to cast on others yet."])
@@ -675,6 +677,12 @@ end
 local function Changed()
     dirty = true
     RM():RadialChanged(editingID)
+end
+
+-- the list itself (order, groups): Undo Changes takes these back too
+local function ListChanged()
+    dirty = true
+    Refresh()
 end
 
 local function InsertEntry(entry, atIndex)
@@ -894,7 +902,7 @@ end
 -- reasons it can't are said in red, as the game does
 local BAR_ERRORS = {
     combat   = L["The gamepad bar can't change in combat."],
-    nobar    = L["The gamepad bar is only there in Gamepad mode."],
+    nobar    = L["The gamepad bar is only there in Gamepad Mode."],
     reserved = L["The game keeps that button for itself. Pick another."],
     full     = L["Your account macros are full. Delete one and try again."],
 }
@@ -1221,7 +1229,7 @@ function RadialDrag.Stop(list)
             elseif item.id ~= payload then
                 moved = RM():MoveRadial(payload, item.id)
             end
-            if moved then ns.ButtonSound() Refresh() end
+            if moved then ns.ButtonSound() ListChanged() end
             return
         end
     end
@@ -1265,7 +1273,7 @@ ns.Dialogs["FLAREUI_RADIAL_GROUP"] = {
         elseif data.id then
             RM():CreateGroupWith(data.id, text)
         end
-        Refresh()
+        ListChanged()
     end,
     hideOnEscape = true,
 }
@@ -1286,10 +1294,10 @@ function RadialRowMenu(owner, id)
     end
     table.sort(others, function(a, b) return a.name:lower() < b.name:lower() end)
     for _, o in ipairs(others) do
-        entries[#entries + 1] = { text = L["Move to %s"]:format(o.name), func = function() rm:SetRadialGroup(id, o.gid) Refresh() end }
+        entries[#entries + 1] = { text = L["Move to %s"]:format(o.name), func = function() rm:SetRadialGroup(id, o.gid) ListChanged() end }
     end
     if data.group then
-        entries[#entries + 1] = { text = L["Remove from Group"], func = function() rm:SetRadialGroup(id, nil) Refresh() end }
+        entries[#entries + 1] = { text = L["Remove from Group"], func = function() rm:SetRadialGroup(id, nil) ListChanged() end }
     end
     ShowRowMenu(owner, data.name, entries)
 end
@@ -1301,7 +1309,7 @@ function GroupMenu(owner, gid)
         { text = L["Rename..."], func = function()
             ns.ShowDialog("FLAREUI_RADIAL_GROUP", L["Name the group"], { gid = gid })
         end },
-        { text = L["Ungroup"], func = function() RM():Ungroup(gid) Refresh() end },
+        { text = L["Ungroup"], func = function() RM():Ungroup(gid) ListChanged() end },
     })
 end
 
@@ -1367,6 +1375,7 @@ local function BuildRadialColumn(host, column)
                     GameTooltip:AddLine(L["%s is kept for Target Mouseover. Pick a key without it."]:format(
                         RM().ModifierText(RM().ReservedModifier())), 1, 0.6, 0, true)
                 end
+                GameTooltip:AddLine(L["Right-click for groups. Drag to move."], 0.6, 0.6, 0.6, true)
                 GameTooltip:Show()
             end)
             cell:SetScript("OnLeave", function() GameTooltip:Hide() end)

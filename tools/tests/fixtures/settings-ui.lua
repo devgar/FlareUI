@@ -243,6 +243,7 @@ function Widget:Play() self.playing = true end
 function Widget:Stop() self.playing = false end
 function Widget:IsPlaying() return self.playing == true end
 function Widget:SetupMenu(build) self.menuBuilder = build end
+function Widget:SetSelectionText(fn) self.selectionFunc = fn end
 function Widget:OverrideText(text) self:SetText(text) end
 function Widget:SetDefaultText(text) self:SetText(text) end
 function Widget:SetOwner(owner, anchor) self.owner, self.anchor = owner, anchor end
@@ -254,7 +255,7 @@ AddMaskTexture Clear EnableMouseMotion EnableMouseWheel HighlightText LockHighli
 SetAutoFocus SetBlendMode SetClampRectInsets SetClampedToScreen SetClipsChildren SetColorTexture SetDesaturated
 SetDrawBling SetDrawEdge SetDrawLayer SetDuration SetFromAlpha SetGradient SetHideCountdownNumbers SetHighlightFontObject
 SetHideIfUnscrollable SetHitRectInsets SetHorizTile SetHyperlinksEnabled SetJustifyH SetJustifyV SetMaxLetters SetMaxLines SetClipsChildren
-SetMotionScriptsWhileDisabled SetMovable SetNormalAtlas SetObeyStepOnDrag SetOrder SetPanExtentPercentage
+SetMotionScriptsWhileDisabled SetMovable SetNormalAtlas SetHighlightAtlas SetObeyStepOnDrag SetOrder SetPanExtentPercentage
 SetPropagateKeyboardInput SetPushedAtlas SetRotation SetShadowColor SetShadowOffset SetSpacing SetSwipeColor SetSwipeTexture
 SetTexCoord SetTextScale SetTextureSliceMargins SetTextureSliceMode SetToAlpha SetToplevel SetValueStep SetVertTile
 SetVertexColor SetVisibleExtentPercentage SetWordWrap StartMoving StopMovingOrSizing UpdateStepperStates
@@ -286,7 +287,10 @@ function Menu:AddInitializer(callback) self.initializer = callback end
 function Widget:GenerateMenu()
     self.menu = setmetatable({ entries = {} }, Menu)
     if self.menuBuilder then self.menuBuilder(self, self.menu) end
-    if not self.disableSelectionText then
+    local own = not self.disableSelectionText and self.selectionFunc and self.selectionFunc()
+    if own then
+        self:SetText(own)
+    elseif not self.disableSelectionText then
         for _, entry in ipairs(self.menu.entries) do
             if entry.selected and entry.selected(entry.data) then self:SetText(entry.text); break end
         end

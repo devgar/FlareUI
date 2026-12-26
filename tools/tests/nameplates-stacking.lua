@@ -66,35 +66,29 @@ do
     assert(T.parts(plate).clickOwn and plate.UnitFrame.allPoints == plate, "Blizzard's frame keeps its place")
     T.release("nameplate6")
 end
--- S2 (off since 12-18, NP.LOOSE_BLIZZARD): Blizzard's hidden frame keeps no anchors while our click area is
--- on the plate; all back on give-back
-NP.LOOSE_BLIZZARD = true
+-- Click-Through: only the picked plate types pass clicks on; the old switch (on) means every type
 do
-    local plate = GamePlate("nameplate2")
-    local uf = plate.UnitFrame
-    T.claim("nameplate2")
-    local p = assert(T.parts(plate))
-    assert(p.clickOwn and plate.hitTo == plate, "the click area is ours")
-    assert(not anchored(uf) and uf:GetParent() == plate, "Blizzard's frame: no anchors, same parent")
-    local wc, st = uf.WidgetContainer, uf.SoftTargetFrame
-    assert(wc:GetParent() == plate and select(2, wc:GetPoint(1)) == plate, "widgets on the plate, anchored to it")
-    assert(st:GetParent() == plate and select(2, st:GetPoint(1)) == plate and select(5, st:GetPoint(1)) == -8)
-    -- Blizzard writes its own click area: ours goes back on; refused, its frame goes back in place
-    uf:UpdateHitTestArea()
-    assert(not anchored(uf), "ours again: still loose")
-    function plate:CanChangeHitTestPoints() return false end
-    uf:UpdateHitTestArea()
-    assert(uf.allPoints == plate and not p.clickOwn, "refused: Blizzard's area round its own bars, so its frame is placed")
-    function plate:CanChangeHitTestPoints() return true end
-    uf:UpdateHitTestArea()
-    assert(not anchored(uf), "ours once more: loose again")
-    -- given back while it still shows its unit: placed as Blizzard places it, its parts at home
-    T.release("nameplate2")
-    assert(uf.allPoints == plate, "give-back: SetAllPoints on the plate")
-    assert(wc:GetParent() == uf and select(2, wc:GetPoint(1)) == uf.CastBarsContainer.castBar, "widgets under its cast bar")
-    assert(st:GetParent() == uf and select(2, st:GetPoint(1)) == uf and select(3, st:GetPoint(1)) == "TOP")
+    local plate = GamePlate("nameplate7")
+    local db = T.ns.db.profile.nameplates
+    local function hit(picked)
+        db.clickThrough = picked
+        plate.hitTo = "before"
+        T.claim("nameplate7")
+        local to, kind = plate.hitTo, T.parts(plate).kind
+        T.release("nameplate7")
+        return to, kind
+    end
+    local to, kind = hit("none")
+    assert(to == plate and kind, "clickable")
+    assert(hit(kind) == nil, "its type is picked")
+    assert(hit(kind == "friendlyNpc" and "enemyNpc" or "friendlyNpc") == plate, "another type is")
+    assert(hit(true) == nil)
+    NP.MigratePresets()
+    assert(db.clickThrough == table.concat(NP.C.KINDS, ","), "the old switch on: every type picked")
+    db.clickThrough = false
+    NP.MigratePresets()
+    assert(db.clickThrough == "none")
 end
-NP.LOOSE_BLIZZARD = false
 -- no click area of ours (the game refused it on the claim): Blizzard's frame stays in place
 do
     local plate = GamePlate("nameplate3", { canChange = false })

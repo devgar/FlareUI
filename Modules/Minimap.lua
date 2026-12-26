@@ -687,23 +687,32 @@ local function StyleHeader()
 end
 
 -- Tracking, the zone / clock bar and the calendar, left to right along the frame art's top (the
--- real row and the settings preview's sample)
-function MM.PlaceHeaderRow(frame, tracking, header, calendar)
+-- real row and the settings preview's sample). gone: Hide Minimap Top Bar, tracking in the calendar's corner and
+-- the calendar under it (the drawer's button takes that spot when there is one: MM.ApplyTopBar)
+function MM.PlaceHeaderRow(frame, tracking, header, calendar, gone)
     tracking:ClearAllPoints()
     calendar:ClearAllPoints()
     header:ClearAllPoints()
     local side = HeaderStyle().side or HEADER_SIDE   -- (the bronze frame's sides are thicker: the zone bar narrows)
     -- shift: the row centred on the frame art, not the map (the bronze reaches 9 out on the left, 7 on
     -- the right: its centre is 1 left of the map's)
-    tracking:SetPoint("TOPLEFT", frame, "TOPLEFT", side + (HeaderStyle().shift or 0), -HeaderStyle().headerTop)
-    header:SetPoint("LEFT", tracking, "RIGHT", HEADER_GAP, 0)
+    local shift, top = HeaderStyle().shift or 0, -HeaderStyle().headerTop
     header:SetWidth(frame:GetWidth() - 2 * side - tracking:GetWidth() - calendar:GetWidth() - 2 * HEADER_GAP)
+    if gone then
+        tracking:SetPoint("TOPRIGHT", frame, "TOPRIGHT", shift - side, top)
+        header:SetPoint("RIGHT", tracking, "LEFT", -HEADER_GAP, 0)
+        calendar:SetPoint("TOP", tracking, "BOTTOM", 0, -HEADER_GAP)
+        return
+    end
+    tracking:SetPoint("TOPLEFT", frame, "TOPLEFT", side + shift, top)
+    header:SetPoint("LEFT", tracking, "RIGHT", HEADER_GAP, 0)
     calendar:SetPoint("LEFT", header, "RIGHT", HEADER_GAP, 0)
 end
 
--- Data Bar > Hide Minimap Top Bar: the zone and the clock are on the Data Bar, so theirs goes from the map. With the
--- drawer's own button the calendar goes too and the button takes its place; else the calendar stays. Seen or not by
--- opacity and mouse alone: Blizzard shows and places these frames itself, and the Data Bar still presses them.
+-- Data Bar > Hide Minimap Top Bar: the zone and the clock are on the Data Bar, so theirs goes from the map and
+-- tracking takes the calendar's place. The drawer's own button sits under it, as it did under the calendar, which
+-- goes; without that button the calendar sits there. Hidden by opacity and mouse alone: Blizzard shows and places
+-- these frames itself, and the Data Bar still presses them.
 function MM.ApplyTopBar()
     if not MM.Header then return end
     local gone = ns.DataBar and ns.DataBar.HidesMinimapBar and ns.DataBar.HidesMinimapBar() or false
@@ -717,30 +726,35 @@ function MM.ApplyTopBar()
         frame:SetAlpha(off and 0 or 1)
         frame:EnableMouse(not off)
     end
+    MM.PlaceHeaderRow(MM.Frame, Cluster.Tracking, MM.Header, calendar, gone)
+    MM.PlaceIndicators()
     MM.Header:SetShown(not gone)
     Set(Cluster.ZoneTextButton, gone)
     Set(_G.TimeManagerClockButton, gone)
     Set(calendar, gone and drawer ~= nil)
     if drawer then
         drawer:ClearAllPoints()
-        if gone then drawer:SetPoint("CENTER", calendar, "CENTER") else drawer:SetPoint("TOP", calendar, "BOTTOM", 0, 1) end
+        drawer:SetPoint("TOP", gone and Cluster.Tracking or calendar, "BOTTOM", 0, 1)
     end
 end
 
 local function PlaceHeader()
-    MM.PlaceHeaderRow(MM.Frame, Cluster.Tracking, MM.Header, _G.GameTimeFrame)
+    MM.PlaceHeaderRow(MM.Frame, Cluster.Tracking, MM.Header, _G.GameTimeFrame, MM.topBarGone)
     PlaceZone()
     MM.ApplyTopBar()
 end
 
--- Mail and similar indicators: top-left, just below the title band
+-- Mail and similar indicators: top-left, just below the title band; with Hide Minimap Top Bar, up in the corner
+-- tracking left, level with it
 local function PlaceIndicators()
     local indicators = Cluster.IndicatorFrame
     Raise(indicators)
     indicators:ClearAllPoints()
     local style = HeaderStyle()
-    indicators:SetPoint("TOPLEFT", MM.Frame, "TOPLEFT", style.side or HEADER_SIDE, -(style.band + MAIL_GAP))
+    indicators:SetPoint("TOPLEFT", MM.Frame, "TOPLEFT", style.side or HEADER_SIDE,
+        -(MM.topBarGone and style.headerTop or style.band + MAIL_GAP))
 end
+MM.PlaceIndicators = PlaceIndicators
 
 -- One size up and in Blizzard's gold, once per font string
 local function RestyleCoordText(text)
@@ -875,7 +889,15 @@ function Bar.GuildCount()
     local _, online = GetNumGuildMembers()
     return canaccessvalue(online) and tonumber(online) or 0
 end
--- { name, where, class file } of everyone online
+-- { name, where, class file, level } of everyone online
+local function Level(v) return canaccessvalue(v) and type(v) == "number" and v > 0 and v or nil end
+-- a friend's class comes as its name in the game's language
+function Bar.ClassFile(name)
+    if not Plain(name) then return nil end
+    for _, names in ipairs({ LOCALIZED_CLASS_NAMES_MALE or {}, LOCALIZED_CLASS_NAMES_FEMALE or {} }) do
+        for file, localized in pairs(names) do if localized == name then return file end end
+    end
+end
 function Bar.FriendList()
     local list = {}
     for i = 1, BNGetNumFriends and (BNGetNumFriends()) or 0 do
@@ -889,6 +911,7 @@ function Bar.FriendList()
                     and game.wowProjectID == WOW_PROJECT_ID and canaccessvalue(game.gameAccountID)
                 list[#list + 1] = { name = char and (name .. " (" .. char .. ")") or name,
                     where = Plain(game.areaName) or Plain(game.richPresence),
+                    class = Plain(game.classFilename), level = Level(game.characterLevel),
                     tell = name, bnet = true, inviteID = sameGame and game.gameAccountID or nil }
             end
         end
@@ -896,7 +919,7 @@ function Bar.FriendList()
     for i = 1, C_FriendList and C_FriendList.GetNumFriends and C_FriendList.GetNumFriends() or 0 do
         local info = C_FriendList.GetFriendInfoByIndex(i)
         if info and info.connected and Plain(info.name) then
-            list[#list + 1] = { name = info.name, where = Plain(info.area), tell = info.name, invite = info.name }
+            list[#list + 1] = { name = info.name, where = Plain(info.area), class = Bar.ClassFile(info.className), level = Level(info.level), tell = info.name, invite = info.name }
         end
     end
     return list
@@ -904,9 +927,9 @@ end
 function Bar.GuildList()
     local list = {}
     for i = 1, (GetNumGuildMembers()) or 0 do
-        local name, _, _, _, _, zone, _, _, online, _, class = GetGuildRosterInfo(i)
+        local name, _, _, level, _, zone, _, _, online, _, class = GetGuildRosterInfo(i)
         if online and Plain(name) then
-            list[#list + 1] = { name = Ambiguate and Ambiguate(name, "guild") or name, where = Plain(zone), class = Plain(class),
+            list[#list + 1] = { name = Ambiguate and Ambiguate(name, "guild") or name, where = Plain(zone), class = Plain(class), level = Level(level),
                 tell = name, invite = name }
         end
     end
@@ -925,10 +948,16 @@ function Bar.ListTip(owner, title, list)
         if color then r, g, b = color.r, color.g, color.b end
         local zr, zg, zb = 0.7, 0.7, 0.7
         if here and entry.where == here then zr, zg, zb = Bar.SAME_ZONE[1], Bar.SAME_ZONE[2], Bar.SAME_ZONE[3] end
-        GameTooltip:AddDoubleLine(entry.name, entry.where or "", r, g, b, zr, zg, zb)
+        -- the level in gold, the name in the class colour
+        local name = entry.level and ("|cffffd100%d|r %s"):format(entry.level, entry.name) or entry.name
+        GameTooltip:AddDoubleLine(name, entry.where or "", r, g, b, zr, zg, zb)
     end
     if #list > Bar.TIP_MAX then GameTooltip:AddLine(L["and %d more"]:format(#list - Bar.TIP_MAX), 0.7, 0.7, 0.7) end
-    if #list == 0 then GameTooltip:AddLine(L["Nobody is online."], 0.7, 0.7, 0.7) end
+    if #list == 0 then
+        GameTooltip:AddLine(L["Nobody is online."], 0.7, 0.7, 0.7)
+    elseif not ns.IsGamepadUI() then
+        GameTooltip:AddLine(L["Right-click: whisper or invite."], 0.6, 0.6, 0.6)
+    end
     GameTooltip:Show()
 end
 -- Right-click on Friends or Guild: everyone online, each with Whisper and Invite. The whisper opens in the
@@ -2348,6 +2377,13 @@ local function SetupMapMouse()
     UpdateCoordsHover()
 end
 
+-- the icons on the map's edge follow Scale and Map Size as the slider moves (they stand on UIParent)
+function MM.PlaceEdgeIcons()
+    for _, module in pairs({ ns.MinimapEye, ns.MinimapVehicle, ns.MinimapDurability }) do
+        if module.initialized then module.Place() end
+    end
+end
+
 local function AddEditModeSettings()
     -- Scale (MM.ScalePercent) in its Size section, then the Fading section
     local rows = ns.EditSection("Size", {
@@ -2360,6 +2396,7 @@ local function AddEditModeSettings()
               if not store then return end
               store.scale = value
               MM:UpdateLayout()
+              MM.PlaceEdgeIcons()
           end,
           desc = L["How big the minimap is, in 5% steps."],
           -- (the round map: Blizzard's own Size row)
@@ -2374,6 +2411,7 @@ local function AddEditModeSettings()
               if not store then return end
               store.side = value ~= 100 and value or nil
               MM:UpdateLayout()
+              MM.PlaceEdgeIcons()
           end,
           desc = L["How big the map is inside its border, in percent. Unlike Scale, the border and text keep their size."],
           hidden = function() return not squareStyle end },
@@ -2487,7 +2525,20 @@ end
 -- node addons keep scanning it (they stop on a hidden map). Not mid-scan: once the map is home.
 function MM:SetMapFaded(faded)
     if not self.initialized then return false end
-    if InCombatLockdown() and MinimapFrame:IsProtected() then return true end
+    -- (a gathering addon's secure button protects the map: the last answer is applied after the fight)
+    if InCombatLockdown() and MinimapFrame:IsProtected() then
+        self.fadeWanted = faded
+        if not self.fadeWaiter then
+            self.fadeWaiter = CreateFrame("Frame")
+            self.fadeWaiter:SetScript("OnEvent", function(waiter)
+                waiter:UnregisterEvent("PLAYER_REGEN_ENABLED")
+                self:SetMapFaded(self.fadeWanted)
+            end)
+        end
+        self.fadeWaiter:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return true
+    end
+    if self.fadeWaiter then self.fadeWaiter:UnregisterEvent("PLAYER_REGEN_ENABLED") end
     if (self.mapFaded or false) == faded then return true end
     self.mapFaded = faded
     if Scan.Busy() then Scan.Later("fade", SetMask) else SetMask() end
@@ -3217,7 +3268,7 @@ local trackerScaleWaiter
 function MM:UpdateTrackerScale()
     local tracker = _G.ObjectiveTrackerFrame
     if not (tracker and GetDb()) then return end
-    -- FlareUI's Quest Tracker parks Blizzard's (unless it stands aside in Gamepad mode)
+    -- FlareUI's Quest Tracker parks Blizzard's (unless it stands aside in Gamepad Mode)
     local own = ns.db.profile.objectivetracker
     local OT = ns.ObjectiveTracker
     if own and own.enabled and not (OT and OT.WantedInMode and not OT.WantedInMode()) then return end
@@ -3374,7 +3425,7 @@ function MM:Init()
     if self.initialized then return end
     EventUtil.ContinueOnAddOnLoaded("Blizzard_BattlefieldMap", SkinZoneMap)
     if not (MinimapFrame and Cluster and Cluster.ZoneTextButton and Cluster.Tracking and Cluster.MinimapContainer and _G.GameTimeFrame) then
-        ns.Print("The minimap could not find Blizzard's minimap cluster.", true)
+        ns.StartFailed("Minimap", "no minimap cluster")
         return
     end
     local db = GetDb()
@@ -3430,6 +3481,7 @@ function MM:Init()
     hooksecurefunc(Cluster, "SetEditModeScale", function()
         self:UpdateLayout()
         self:UpdateTrackerScale()
+        MM.PlaceEdgeIcons()
     end)
     self.initialized = true
     C_Timer.After(0, MM.UpdateFlareButton)   -- (FlareUI's own button: the drawer starts in this same pass)
@@ -3718,7 +3770,7 @@ do
             MM.sampleArt = nil
             sq:SetHeight(MAP_SIZE + 2 * FRAME_PAD + MM.TitleRoom())
             ApplyBorder(sq.Art, sq.Above)
-            MM.PlaceHeaderRow(sq.Art, sq.Tracking, sq.Header, sq.Calendar)
+            MM.PlaceHeaderRow(sq.Art, sq.Tracking, sq.Header, sq.Calendar, MM.topBarGone)
             sq.Header:SetShown(not MM.topBarGone)
             f.sunOverhang = MM.SquareBorder().sun
             MM.sampleHeader = nil
@@ -3774,8 +3826,7 @@ do
             f.Compartment:ClearAllPoints()
             local gone = square and MM.topBarGone or false
             base.Calendar:SetShown(not (gone and f.Compartment:IsShown()))
-            if gone then f.Compartment:SetPoint("CENTER", base.Calendar, "CENTER")
-            else f.Compartment:SetPoint("TOP", base.Calendar, "BOTTOM", 0, 1) end
+            f.Compartment:SetPoint("TOP", gone and base.Tracking or base.Calendar, "BOTTOM", 0, 1)
         end
         if drawer and drawerOn then
             local w, h, count = bag.DrawSample(drawer, preview)

@@ -408,7 +408,7 @@ local function BuildSettings()
           formatter = function(value) return value end,   -- plain: "100%" clips the value box
           get = function() local v = get("levelSize")(); return math.floor((tonumber(v) or 1) * 100 + 0.5) end,
           set = function(layoutName, value) set("levelSize")(layoutName, value ~= 100 and value / 100 or nil) end,
-          hidden = function() return not (ns.UFRing and ns.UFRing.Style() ~= "addon") or not (get("showLevel")() ~= false) end },
+          hidden = function() return not (ns.UFRing and ns.UFRing.Style() ~= "addon") or get("showLevel")() == false end },
         -- Flip Portrait, as on target and focus: on, the portrait on the right (default);
         -- off, on the left (db.portraitRight); the ring styles only, as there
         { name = L["Flip Portrait"], kind = LEM.SettingType.Checkbox, default = true,
@@ -683,6 +683,12 @@ function BF:Build()
 
     LEM:AddFrame(holder, OnFrameMoved, DEFAULT_POSITION, holder.editModeName)
     LEM:AddFrameSettings(holder, function() return BuildSettings() end)
+    if ns.UFRing then
+        ns.UFRing.AfterReset(holder, function(setup) return GetDb(), setup.boss end, function(layoutName, db, key, value)
+            db.layouts = db.layouts or {}
+            ns.SetLayoutSize(db.layouts, layoutName or LEM:GetActiveLayoutName() or "Modern", "size:" .. key, db, key, value)
+        end, function() Refresh() end)
+    end
     HideBlizzardBoss()
 
     for _, event in ipairs(GLOBAL_EVENTS) do self:RegisterEvent(event, "OnGlobalEvent") end

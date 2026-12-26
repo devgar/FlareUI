@@ -344,10 +344,9 @@ local function SkinBorder(button, on)
     end
     if on then
         if not button.FlareUI_Border then
-            local b = CreateFrame("Frame", nil, button, "BackdropTemplate")
-            button.FlareUI_Border = b
+            button.FlareUI_Border = CreateFrame("Frame", nil, button, "BackdropTemplate")
         end
-        local b = button.FlareUI_Border
+        b = button.FlareUI_Border
         b:ClearAllPoints()
         local iw, ih
         if icon.GetSize then iw, ih = icon:GetSize() end
@@ -701,7 +700,6 @@ local function RefreshActive()
         end
     end
 end
-
 
 -- Coalesce event bursts into one pass next frame. Keep the later safety pass: the game's
 -- answers can trail the event (a queued attack used, a cast ended).
@@ -1280,9 +1278,9 @@ local function UpdateHotkeyText(button)
         SetRangeDot(hotkey, db)
         return
     end
-    -- a key after a range dot: the Keybinds font back
-    if hotkey.fuiRangeDot then
-        hotkey.fuiRangeDot = nil
+    -- a key after a range dot or a shrunk one: the Keybinds font back
+    if hotkey.fuiRangeDot or hotkey.fuiFitted then
+        hotkey.fuiRangeDot, hotkey.fuiFitted = nil, nil
         ns.SetFont(hotkey, FontArgs(db.hotkeyFont or {}))
     end
     if db.hideHotkeys then
@@ -1323,6 +1321,19 @@ local function UpdateHotkeyText(button)
     -- (a button not sized yet: the text's own width, not a 1 px box that shows nothing)
     local width = button:GetWidth() - (clean and 2 or 8)
     hotkey:SetSize(width > 8 and width or 0, 0)
+    if clean then ActionBars.FitKeyText(hotkey, width, db.hotkeyFont) end
+end
+
+-- A short key name too wide for its button (the stance and pet bars' are 30 px) drew as "...": the text shrinks to fit
+ActionBars.MIN_KEY_SIZE = 6
+function ActionBars.FitKeyText(hotkey, width, font)
+    local size = font and font.size
+    if not (size and width > 8 and hotkey.GetUnboundedStringWidth) then return end
+    local wide = hotkey:GetUnboundedStringWidth() or 0
+    if wide <= width then return end
+    local path, _, flags = FontArgs(font)
+    hotkey.fuiFitted = true
+    ns.SetFont(hotkey, path, math.max(ActionBars.MIN_KEY_SIZE, math.floor(size * width / wide)), flags)
 end
 
 -- Clean Keybinds off, on FlareUI's own bars: the text on the button's Blizzard twin (what a keybind
@@ -2698,13 +2709,23 @@ end
 -- a druid's forms change (one learnt, the stance bar filled in after login): the form clauses again
 ActionBars.formWatch = CreateFrame("Frame")
 ActionBars.formWatch:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
-ActionBars.formWatch:SetScript("OnEvent", function()
+ActionBars.formWatch:RegisterEvent("SPELLS_CHANGED")
+ActionBars.formWatch:SetScript("OnEvent", function(_, event)
     local _, class = UnitClass("player")
     local own = ns.OwnBars and ns.OwnBars.swapped
-    if class ~= "DRUID" or not (classPager or own) then return end
-    local db = GetBarConfig()
-    local paging = CLASS_PAGING.DRUID
-    local want = db and ActionBars.WithDruidForms("default", paging.formKey and db[paging.formKey]) or "default"
+    -- (a priest's Shadowform isn't on the stance bar: learning it only changes the spells)
+    if event == "SPELLS_CHANGED" then
+        if class ~= "PRIEST" or not own then return end
+    elseif class ~= "DRUID" or not (classPager or own) then
+        return
+    end
+    local want
+    if own then
+        want = ns.OwnBars.FormsKey()   -- (they page Moonkin, Travel and Aquatic Form too)
+    else
+        local db = GetBarConfig()
+        want = db and ActionBars.WithDruidForms("default", db[CLASS_PAGING.DRUID.formKey]) or "default"
+    end
     -- (only when the clauses differ: this event comes often)
     if ActionBars.formClausesSeen ~= want then
         ActionBars.formClausesSeen = want
@@ -2836,8 +2857,6 @@ function ActionBars:Refresh(event, zoning)
 
     UpdateAutoPushSpells(db)
     ApplyClassPaging()
-    if ActionBars.PaintEquippedAll then ActionBars.PaintEquippedAll() end
-
     if ActionBars.ApplyTotemScale then ActionBars.ApplyTotemScale() end   -- a profile's totem bar Size
     ActionBars.ApplyMenuBags()
     -- (a loading screen between zones changes no setting: the art and borders stand, their hooks keep them after
@@ -2846,6 +2865,8 @@ function ActionBars:Refresh(event, zoning)
         UpdateButtonArtAll()
         UpdateBordersAll()
     end
+    -- (after the borders: a fresh skin starts in the plain colour, and one taken off leaves Blizzard's to show)
+    if ActionBars.PaintEquippedAll then ActionBars.PaintEquippedAll() end
     UpdateActiveAll()
     if ns.OwnBars and ns.OwnBars.Active and ns.OwnBars.Active() then
         ActionBars.OwnButtonColors()

@@ -244,6 +244,13 @@ do
     ui.noTarget = true
     tooltips.targetWatch:RunScript("OnUpdate", 0.25)
     assert(Line(index):GetText() == "", "no target: the line empties")
+    -- still no target: the tooltip is not laid out again every 0.2 s
+    local shows, show = 0, tip.Show
+    tip.Show = function(...) shows = shows + 1 return show(...) end
+    tooltips.targetWatch:RunScript("OnUpdate", 0.25)
+    tooltips.targetWatch:RunScript("OnUpdate", 0.25)
+    tip.Show = nil
+    assert(shows == 0 and tooltips.targetWatch:IsShown(), "an empty line is left alone, and still watched")
     ui.noTarget = nil
     tooltips.targetWatch:RunScript("OnUpdate", 0.25)
     assert(Line(index):GetText():find("Grunt", 1, true), "and fills again")
@@ -449,6 +456,89 @@ do
     assert(tip:IsShown(), "an item that followed the unit stays")
     ui.combat = false
     db.visibility = nil
+end
+
+-- Comparison tooltips with Tooltip Scale: the side is picked in screen pixels
+do
+    local function Box(left, width, scale, kind)
+        local b = { left = left, width = width, scale = scale, points = {} }
+        function b:GetLeft() return self.left end
+        function b:GetRight() return self.left + self.width end
+        function b:GetWidth() return self.width end
+        function b:GetEffectiveScale() return self.scale end
+        function b:IsForbidden() return false end
+        function b:GetAnchorType() return kind end
+        function b:ClearAllPoints() self.points = {} end
+        function b:SetPoint(...) self.points[#self.points + 1] = { ... } end
+        return b
+    end
+    env.GetScreenWidth = function() return 1000 end
+    env.UIParent:SetScale(1)
+    local function Place(left, scale, kind, two)
+        local t = Box(left / scale, 200 / scale, scale, kind)
+        local base = t.left
+        t.slides = {}
+        function t:SetAnchorType(_, x) self.slides[#self.slides + 1] = x self.left = base + x end
+        t.shoppingTooltips = { Box(0, 250 / scale, scale), Box(0, 250 / scale, scale) }
+        tooltips.PlaceComparison({ tooltip = t, anchorFrame = t }, true, two or false)
+        return t, t.shoppingTooltips[1], t.shoppingTooltips[2]
+    end
+    -- the tooltip ends at 760 of 1000: 240 left for a 250 wide comparison
+    local t, first, second = Place(560, 1.2, "ANCHOR_RIGHT")
+    assert(first.points[2][1] == "RIGHT" and first.points[2][2] == t and first.points[2][3] == "LEFT", "no room on the right: left")
+    assert(#t.slides == 0, "the tooltip stays")
+    t, first = Place(300, 1.2, "ANCHOR_RIGHT")
+    assert(first.points[2][1] == "LEFT" and first.points[2][3] == "RIGHT", "room on the right: right")
+    t, first, second = Place(100, 1.2, "ANCHOR_RIGHT", true)
+    assert(second.points[2][1] == "LEFT" and first.points[1][1] == "TOPLEFT" and first.points[1][2] == second, "two, on the right")
+    -- no room for two on either side: the tooltip moves over by what is missing, in its own units
+    t, first, second = Place(400, 1.2, "ANCHOR_RIGHT", true)
+    assert(first.points[2][1] == "RIGHT" or #t.slides == 2)
+    local room = first.points[2] and t.left * 1.2 or 1000 - (t.left + t.width) * 1.2
+    assert(math.abs(room - 500) < 0.01, "just enough room")
+    t, first = Place(560, 1, "ANCHOR_RIGHT")
+    assert(#first.points == 0, "at the UI's scale Blizzard's placement stands")
+    local hidden = Box(100, 200, 1.2, "ANCHOR_RIGHT")
+    hidden.GetLeft = function() return secret end
+    hidden.shoppingTooltips = { Box(0, 250, 1.2), Box(0, 250, 1.2) }
+    tooltips.PlaceComparison({ tooltip = hidden, anchorFrame = hidden }, true, false)
+    assert(#hidden.shoppingTooltips[1].points == 0, "nothing known at all: left alone")
+
+    -- the place is secret (the tooltip showed a secret earlier): the side comes from what it opened from
+    local function Side(kind, owner)
+        hidden.GetAnchorType = function() return kind end
+        hidden.GetOwner = function() return owner end
+        for _, shop in ipairs(hidden.shoppingTooltips) do shop.points = {} end
+        tooltips.PlaceComparison({ tooltip = hidden, anchorFrame = hidden }, true, false)
+        local p = hidden.shoppingTooltips[1].points[2]
+        return p and p[1] == "RIGHT" and "left" or p and "right" or nil
+    end
+    local farRow, nearRow = Box(700, 200, 1), Box(100, 200, 1)
+    assert(Side("ANCHOR_RIGHT", farRow) == "left", "auction row near the right edge: left")
+    assert(Side("ANCHOR_RIGHT", nearRow) == "right", "room on the right: right")
+    assert(Side(secret, farRow) == "left", "the anchor's kind secret too")
+    env.GetCursorPosition = function() return 900, 10 end
+    assert(Side("ANCHOR_CURSOR_RIGHT", nearRow) == "left", "at the pointer")
+    env.GameTooltipDefaultContainer = Box(800, 100, 1)
+    tooltips.defaultOwner = nearRow
+    assert(Side("ANCHOR_NONE", nearRow) == "left", "in the HUD Tooltip box's corner")
+    tooltips.defaultOwner = nil
+    env.GameTooltipDefaultContainer = nil
+    -- only the comparison's own width is secret: the same way
+    hidden.GetLeft = function(self) return self.left end
+    hidden.shoppingTooltips[1].GetWidth = function() return secret end
+    assert(Side("ANCHOR_RIGHT", farRow) == "left", "the comparison's width secret")
+end
+
+-- the border's pieces on whole pixels, set once per tooltip
+do
+    local TIP, sets = tooltips, 0
+    local piece = { SetSnapToPixelGrid = function(self, on) self.snap = on; sets = sets + 1 end,
+        SetTexelSnappingBias = function(self, bias) self.bias = bias end }
+    local shown = { NineSlice = { GetRegions = function() return piece, {} end } }
+    TIP.SharpenBorder(shown)
+    TIP.SharpenBorder(shown)
+    assert(piece.snap == true and piece.bias == 1 and sets == 1)
 end
 
 print("PASS: tooltips 12-18 audit fixes")

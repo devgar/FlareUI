@@ -37,6 +37,7 @@ local NP = { C = {
     ARROW_ORDER = { "arrow" }, ARROWS = { arrow = { "TestArrow", "left", "Arrow" } }, ARROW_ANGLE = { left = 1.5 },
 } }
 ns.Nameplates = NP
+function NP.ClickThroughTypes() return ns.db.profile.nameplates.clickThrough or "none" end
 -- (as the module's, which nameplates-pooled-unitframes.lua tests on live plates)
 function NP.QuestSide(db, _, auto)
     local pick = not auto and db and db.questSide
@@ -453,6 +454,14 @@ do
 end
 side.unitGroup.cells[1]:Click()
 assert(strip.name:GetText() == "Friendly Player" and strip.line:GetText() == "In dungeons and raids, the game keeps its own friendly plates.")
+-- the line has a row of its own under the boxes: the strip's whole width, never cut at the Preset label
+do
+    local p1, r1, _, _, y1 = strip.line:GetPoint(1)
+    local p2, r2, _, x2, y2 = strip.line:GetPoint(2)
+    assert(p1 == "TOPLEFT" and p2 == "TOPRIGHT" and r1 == strip and r2 == strip and y1 == y2 and x2 == -8)
+    local _, _, rel, _, boxY = strip.copyDrop:GetPoint(1)
+    assert(rel == "TOPRIGHT" and boxY > y1, "the boxes on the row above")
+end
 side.unitGroup.cells[3]:Click()
 assert(strip.line:GetText() == "In dungeons and raids, the game keeps its own friendly plates.", "friendly NPCs show it too")
 side.unitGroup.cells[4]:Click()
@@ -574,6 +583,19 @@ set("friendlyShow", "always")
 assert(friendly == "100" and row("friendlyShow"):Get() == "always" and game.nameplateShowAll == "1")
 set("friendlyTypes", "players,minions")
 assert(friendly == "101" and row("friendlyTypes"):Get() == "players,minions")
+set("friendlyShow", "off")
+assert(friendly == "000")
+set("friendlyShow", "always")
+assert(friendly == "101", "Off keeps the types picked")
+-- Off, then In Combat: the refresh holds Players for an empty pick (NameplateExtras.lua), the types picked come back
+do
+    local apply = NP.ApplyCombatShow
+    set("friendlyShow", "off")
+    NP.ApplyCombatShow = function() held.combatFriendly = friendly == "000" and "100" or friendly end
+    set("friendlyShow", "combat")
+    assert(held.combatFriendly == "101", "In Combat keeps them too")
+    NP.ApplyCombatShow, friendly = apply, "101"
+end
 held.combatFriendly = friendly
 set("friendlyShow", "combat")
 set("friendlyTypes", "npcs")
@@ -589,6 +611,11 @@ do
 end
 set("stacking", "enemy,friendly")
 assert(mask == 3 and row("stacking"):Get() == "enemy,friendly")
+-- Click-Through: picked plate types
+assert(row("clickThrough"):Get() == "none")
+set("clickThrough", "friendlyPlayer,friendlyNpc")
+assert(db.clickThrough == "friendlyPlayer,friendlyNpc" and row("clickThrough"):Get() == "friendlyPlayer,friendlyNpc")
+set("clickThrough", "none")
 set("npcNames", "interactive")
 assert(row("npcNames"):Get() == "interactive" and game.UnitNameNPC == "0" and game.ShowQuestUnitCircles == "1")
 set("playerNames", "own,enemy")
@@ -655,5 +682,22 @@ do
         end
     end
     side.unitGroup.cells[4]:Click()
+end
+-- a list with extra ticks says only Off (None) in its box while it is off, and names them again once it's on
+do
+    local threat = row("threatPercent")
+    local before = threat:Get()
+    threat:Set("off,left")
+    assert(threat:Get() == "off,left", "the side is kept")
+    assert(P.OffText(threat) == "Off", tostring(P.OffText(threat)))
+    threat:Set("always,left")
+    assert(P.OffText(threat) == nil, "on: every tick, as before")
+    threat:Set(before)
+    local mobs = row("mobTypes")
+    before = mobs:Get()
+    mobs:Set("none,everywhere")
+    assert(P.OffText(mobs) == "None", tostring(P.OffText(mobs)))
+    mobs:Set(before)
+    assert(P.OffText(row("border")) == nil, "a plain row")
 end
 print("PASS: nameplate presets, preview states, text slots and game visibility settings")

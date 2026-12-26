@@ -302,7 +302,7 @@ for _, key in ipairs({ purge, normal }) do
     local layout = targetBuffs.groups[key].layout
     assert(layout.groupSpacing == 0 and layout.elementSpacing == 2, key .. ": one gap between every icon")
 end
--- Center Spell Name: the name's two ends stand equally far from the bar's
+-- Centre Spell Name: the name's two ends stand equally far from the bar's
 do
     local cast = target.Cast
     cast.Text.SetJustifyH = function(self, h) self.centred = h == "CENTER" end
@@ -442,6 +442,17 @@ do
     units.target.rangeCheck = true
     UF.SyncRangeTicker()
     assert(UF.rangeTicker and not UF.rangeIdle.target and UF.rangeIdle.pet, "on for the target: checked, the pet skipped")
+    -- the switch itself: off stops the check, on starts it, with no reload
+    local function find(rows)
+        for _, row in ipairs(rows) do if row.name == "Range Check" then return row end end
+    end
+    local row = assert(find(settings[env.FlareUI_UnitFramesAPI:GetFrame("target")]))
+    UF.rangeKnown = { harm = {}, help = {}, melee = {} }
+    row.set(nil, false)
+    assert(not UF.rangeTicker and UF.rangeIdle.target)
+    row.set(nil, true)
+    assert(UF.rangeTicker and not UF.rangeIdle.target, "switched on: checked at once")
+    UF.rangeKnown = nil
     for _, unit in ipairs(UF.RANGE_UNITS) do
         units[unit] = saved[unit][1]
         if units[unit] then units[unit].rangeCheck = saved[unit][2] end
@@ -596,7 +607,11 @@ assert(player.NameAboveText:GetParent() == player.NameAboveHolder and player.Nam
 player.auraLift = 16
 ns.NameAbove.Layout(player, playerDb, player, player.Name)
 assert(player.NameAboveHolder:GetFrameLevel() == player:GetFrameLevel() + 16)
+player.auraLift = 40   -- an addon's portrait icon registered later: the levels again, with no new layout
+UF.RestackAuras(player)
+assert(player.NameAboveHolder:GetFrameLevel() == player:GetFrameLevel() + 40, "the name above follows the auras' lift")
 player.auraLift = nil
+UF.RestackAuras(player)
 ns.NameAbove.Layout(player, playerDb, player, player.Name)
 
 -- The level before the name above: the bar's + and R, a new level, Show Level off, the skull
@@ -1268,6 +1283,48 @@ do
     state.player.health = health
     env.C_CurveUtil, env.UnitHealthPercent, env.Enum.LuaCurveType = saved[1], saved[2], saved[3]
 end
+-- a unit's power text after a corpse: the health ticks compare with this unit's own state, never the last one's
+do
+    local target = env.FlareUI_UnitFramesAPI:GetFrame("target")
+    local t, dead, health = state.target, state.target.dead, state.target.health
+    t.dead = nil
+    UF.Redraw(target)
+    assert(not target.wasDead and target.powerTextLive, "alive")
+    t.dead, t.health = true, 0
+    UF.Redraw(target)
+    assert(target.wasDead and not target.powerTextLive, "a corpse targeted")
+    t.dead, t.health = nil, 90
+    UF.Redraw(target)
+    t.dead, t.health = true, 0
+    target.pendHealth = true
+    UF.DrawPending(target)
+    assert(not target.powerTextLive, "killed in one hit: its power text goes")
+    t.dead, t.health = dead, health
+    UF.Redraw(target)
+end
+-- Tint Health's curve ends in the palette's health colour: a new palette builds it again
+do
+    local util, types = env.C_CurveUtil, env.Enum.LuaCurveType
+    env.Enum.LuaCurveType = { Linear = 0, Step = 1 }
+    env.C_CurveUtil = { CreateColorCurve = function()
+        local c = { points = {} }
+        function c:SetType() end
+        function c:AddPoint(x, v) self.points[#self.points + 1] = { x, v } end
+        return c
+    end }
+    UF.HealthTint.gradient = nil
+    local palette, custom = db.palette, db.customColors
+    local first = UF.HealthTint.Gradient()
+    db.palette, db.customColors = "custom", { health = { 0.1, 0.2, 0.9 } }
+    UF.ApplyPalette()
+    local curve = UF.HealthTint.Gradient()
+    local r, g, b = curve.points[#curve.points][2]:GetRGB()
+    assert(curve ~= first and math.abs(r - 0.1) < 0.01 and math.abs(b - 0.9) < 0.01, "ends in the new colour")
+    db.palette, db.customColors = palette, custom
+    UF.ApplyPalette()
+    UF.HealthTint.gradient = nil
+    env.C_CurveUtil, env.Enum.LuaCurveType = util, types
+end
 -- cast timers past a minute read minutes and seconds (a craft batch's whole timer)
 do
     local rules = assert(castFormatter and castFormatter.rules, "the cast timer formatter was set up")
@@ -1407,6 +1464,25 @@ do
     local r2, g2 = UF.Kit.GetHealthColor("target", true)
     assert(r2 == hr and g2 == hg and r > hr and g > hg and g < UF.Color("neutral")[2], "unfriendly: orange")
     targetDb.portrait, targetDb.mirror, targetDb.mirrorPortrait, env.UnitReaction = was, mirror, nil, reaction
+    UF.Redraw(target)
+end
+-- Bar Edge Glow stays subtle: a faint line and glow at rest, a small bump on a health change
+do
+    local look = UF.CreateBarLook(env.CreateFrame("StatusBar"))
+    assert(look.line:GetAlpha() == UF.LOOK.LINE_ALPHA and look.glow:GetAlpha() == UF.LOOK.GLOW_ALPHA)
+    assert(UF.LOOK.GLOW_ALPHA < UF.LOOK.GLOW_PEAK and UF.LOOK.GLOW_PEAK <= 0.4 and UF.LOOK.LINE_ALPHA <= 0.25)
+end
+-- Incoming heals look the same on a bar that fills from the right: the plain texture, only the health's is mirrored
+do
+    local target = env.FlareUI_UnitFramesAPI:GetFrame("target")
+    local mirror, texture = targetDb.mirror, targetDb.texture
+    for _, name in ipairs({ "FlareUI Dark", "FlareUI Light" }) do
+        targetDb.mirror, targetDb.texture = true, name
+        UF.Redraw(target)
+        assert(target.HealBar.reverseFill and target.Health:GetStatusBarTexture():GetTexture():find("Mirrored"), "health: mirrored")
+        assert(target.HealBar:GetStatusBarTexture():GetTexture() == UF.Kit.GetBarTexture(name), "heals: the plain texture")
+    end
+    targetDb.mirror, targetDb.texture = mirror, texture
     UF.Redraw(target)
 end
 print("PASS: unit frame startup, resource events, combat deferral and cast changes")

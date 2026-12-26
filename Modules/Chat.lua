@@ -108,6 +108,7 @@ local ICON_HIGH   = "Interface\\AddOns\\FlareUI\\Media\\Icons\\Volume-Speaker-Hi
 local ICON_CHANNELS = "Interface\\AddOns\\FlareUI\\Media\\Icons\\ChatChannels.tga"
 local ICON_MENU     = "Interface\\AddOns\\FlareUI\\Media\\Icons\\ChatOptions.tga"
 local ICON_SOCIAL   = "Interface\\AddOns\\FlareUI\\Media\\Icons\\ChatSocial.tga"
+Chat.ICON_COPY      = "Interface\\AddOns\\FlareUI\\Media\\Icons\\ChatCopy.tga"
 
 --------------------------------------------------
 -- 4. HELPERS
@@ -310,7 +311,7 @@ local function UpdateScrollToBottomVisibility(chatFrame)
     if btn:IsShown() ~= shown then btn:SetShown(shown) end
 end
 
--- Copy Chat Button: a faint note icon in the window's top right corner opens Copy Chat for that
+-- Copy Icon in Each Window: a faint note icon in the window's top right corner opens Copy Chat for that
 -- window; full strength and bronze while pointed at
 local COPY_ICON = "Interface\\Buttons\\UI-GuildButton-PublicNote-Up"
 local COPY_ALPHA = 0.35
@@ -367,7 +368,8 @@ local function RepositionScrollToBottomButton(chatFrame)
     Chat.PlaceScrollButton(chatFrame)
     local level = chatFrame:GetFrameLevel() or 0
     btn:SetFrameLevel(level + 3)
-    btn:SetAlpha(0.8)
+    -- hidden under the Meter tab, as SetDockedTextShown leaves it
+    btn:SetAlpha(chatFrame.isDocked and Chat:MeterTabActive() and 0 or 0.8)
     if not btn.FlareUI_Styled then
         btn.FlareUI_Styled = true
         btn:SetNormalTexture("Interface\\Buttons\\UI-ScrollDown-Up")
@@ -429,29 +431,56 @@ local function TintToastBorder(frame)
     frame:SetBackdropBorderColor(c.r, c.g, c.b, 1)
 end
 
-local function AnchorShardNotice()
-    local frame = _G.ShardTransferImminentFrame
-    if not frame or frame.FlareUI_Anchored then return end
+-- How far above the chat's top edge the notices start: with Edit Box Position on Above, past the box
+function Chat.NoticeLift()
+    local db = GetDb()
+    local eb = _G.ChatFrame1EditBox
+    if not (db and eb and db.editBoxPosition == "above" and _G.ChatFrame1.FlareUI_Skin) then return 0 end
+    -- (the game can hide the box's size: Blizzard's own height then)
+    local height = eb:GetHeight()
+    if not (canaccessvalue(height) and type(height) == "number") then height = 32 end
+    return math_max(0, Chat.EDIT_BOX_GAP + height - 2 * Chat.EditBoxEdgeIn(db))
+end
+-- Edit Box Position changed: the notices again
+function Chat.PlaceNotices()
+    if ns.Movers and ns.Movers.PlaceChatToasts and ns.Movers.PlaceChatToasts() then return end
+    for _, name in ipairs({ "ShardTransferImminentFrame", "BNToastFrame" }) do
+        local frame = _G[name]
+        if frame and frame.FlareUI_Place then frame.FlareUI_Place() end
+    end
+end
+
+-- Keeps a Blizzard notice above the chat: again on every SetPoint and show, and when the chat moves
+-- (Chat.PlaceNotices). shift: how far right it starts, a function; gap: above the chat's top edge.
+local function HoldAboveChat(frame, gap, shift)
     frame.FlareUI_Anchored = true
     TintToastBorder(frame)
-
     local placing
     local function Place()
         if placing then return end
+        -- Customize Blizzard Toasts: their Edit Mode box has them (Movers.lua)
+        if ns.Movers and ns.Movers.StackToasts and ns.Movers.StackToasts() then return end
         local chat = _G.ChatFrame1
         local anchor = (chat and chat.FlareUI_Skin) or chat
         if not anchor then return end
-        local button = _G.ShardTransferImminentMinimizeButton
-        local shift = button and (button:GetWidth() + 7) or 0
         placing = true
         frame:ClearAllPoints()
-        frame:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", shift, SHARD_GAP)
+        frame:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", shift and shift() or 0, gap + Chat.NoticeLift())
         placing = false
     end
-
+    frame.FlareUI_Place = Place
     hooksecurefunc(frame, "SetPoint", Place)
     frame:HookScript("OnShow", Place)
     Place()
+end
+
+local function AnchorShardNotice()
+    local frame = _G.ShardTransferImminentFrame
+    if not frame or frame.FlareUI_Anchored then return end
+    HoldAboveChat(frame, SHARD_GAP, function()
+        local button = _G.ShardTransferImminentMinimizeButton
+        return button and (button:GetWidth() + 7) or 0
+    end)
 end
 
 -- Battle.net toasts: Forever never moves them from mid screen, so they go just above the chat.
@@ -472,24 +501,7 @@ local function AnchorBNToast()
         return
     end
     if frame.FlareUI_Anchored then return end
-    frame.FlareUI_Anchored = true
-    TintToastBorder(frame)
-
-    local placing
-    local function Place()
-        if placing then return end
-        local chat = _G.ChatFrame1
-        local anchor = (chat and chat.FlareUI_Skin) or chat
-        if not anchor then return end
-        placing = true
-        frame:ClearAllPoints()
-        frame:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, BN_TOAST_GAP)
-        placing = false
-    end
-
-    hooksecurefunc(frame, "SetPoint", Place)
-    frame:HookScript("OnShow", Place)
-    Place()
+    HoldAboveChat(frame, BN_TOAST_GAP)
 end
 
 -- Voice chat: Blizzard's alerts (who is speaking) start from its hidden button column, and its mute
@@ -506,14 +518,16 @@ local VOICE_BUTTON_GAP = 2   -- between the two buttons
 local function StackAlerts(container)
     local social = _G.QuickJoinToastButton
     local relative = container
+    local movers = ns.Movers
     for _, system in ipairs(container.alertFrameSubSystems) do
         local frame = system.anchorFrame
-        if frame and frame ~= social and frame:IsShown() then
+        if frame and frame ~= social and frame:IsShown() and not (movers and movers.HoldsToast and movers.HoldsToast(frame)) then
             frame:ClearAllPoints()
             frame:SetPoint("BOTTOMLEFT", relative, relative == container and "BOTTOMLEFT" or "TOPLEFT", 0, 0)
             relative = frame
         end
     end
+    if movers and movers.StackToasts then movers.StackToasts() end
     if social and social:IsShown() then Chat:StyleHeaderButtons() end
 end
 
@@ -525,7 +539,7 @@ local function AnchorVoiceChat()
     local alerts = _G.ChatAlertFrame
     if alerts then
         alerts:ClearAllPoints()
-        alerts:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, VOICE_GAP)
+        alerts:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, VOICE_GAP + Chat.NoticeLift())
         if not alerts.FlareUI_AnchorsHooked then
             alerts.FlareUI_AnchorsHooked = true
             hooksecurefunc(alerts, "UpdateAnchors", StackAlerts)
@@ -536,7 +550,7 @@ local function AnchorVoiceChat()
     local deafen, mute = _G.ChatFrameToggleVoiceDeafenButton, _G.ChatFrameToggleVoiceMuteButton
     if deafen and mute then
         deafen:ClearAllPoints()
-        deafen:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", 0, VOICE_GAP)
+        deafen:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", 0, VOICE_GAP + Chat.NoticeLift())
         mute:ClearAllPoints()
         mute:SetPoint("RIGHT", deafen, "LEFT", -VOICE_BUTTON_GAP, 0)
     end
@@ -966,7 +980,10 @@ function Lines.Rewrite(chatFrame, db, message, event, eventArgs, at)
         local args = type(eventArgs) == "table" and canaccesstable(eventArgs) and eventArgs or nil
         -- Keep Blizzard's timestamp ahead of the new Say prefix, even if it isn't replaced.
         local stamp, body = "", message
-        if db.betterTimestamps or sayTag then stamp, body = Lines.SplitStamp(message, at) end
+        -- (an NPC's line is matched from its start, so the timestamp comes off there too)
+        if db.betterTimestamps or sayTag or (db.formatNPC and NPC_EVENTS[chatType]) then
+            stamp, body = Lines.SplitStamp(message, at)
+        end
         -- a censored line keeps when it came, for the day it is revealed (Lines.Revealed)
         if args and not at and message:find("censoredmessage:", 1, true) then
             local lineID = Arg(args, 11, "number")
@@ -1239,12 +1256,13 @@ end
 
 -- Header buttons sit right to left, packed: a hidden one leaves no gap. The Gamepad UI hides them
 -- all (its footer prompts replace them).
-local HEADER_ORDER = { "volume", "social", "menu", "channel" }
+local HEADER_ORDER = { "volume", "social", "menu", "channel", "copy" }
 local HEADER_FIRST_X, HEADER_STEP = -25, -35
 
 local function HeaderButtonShown(db, name)
     if ns.IsGamepadUI() then return false end
     if name == "volume" then return db.showVolume and true or false end
+    if name == "copy" then return db.copyHeader and true or false end
     return not db[name .. "Hide"]
 end
 
@@ -1279,7 +1297,9 @@ end
 -- A header button is dragged onto another's place; a bronze bar marks the target. Blizzard's Chat
 -- Menu opens on mouse down, so the drag closes it again.
 --------------------------------------------------
-local HEADER_BLIZZARD = { social = "QuickJoinToastButton", menu = "ChatFrameMenuButton", channel = "ChatFrameChannelButton" }
+-- (one of each, moved to the window in view; Copy Chat's is FlareUI's own)
+local HEADER_BLIZZARD = { social = "QuickJoinToastButton", menu = "ChatFrameMenuButton", channel = "ChatFrameChannelButton",
+                          copy = "FlareUI_ChatCopyHeader" }
 local headerDrag = { key = nil, header = nil, button = nil, marker = nil, driver = CreateFrame("Frame") }
 
 -- The header's button for key (the volume button is each skin's own)
@@ -1451,7 +1471,8 @@ function Chat:StyleHeaderButtonsBody(chatFrame)
             btn.FlareUI_ShowHooked = true
             btn:HookScript("OnShow", function(s) if s.FlareUI_ForceHidden then s:Hide() end end)
         end
-        local hide = not HeaderButtonShown(db, key)
+        -- (under the Meter tab Copy Chat would copy the hidden chat: it goes, its place kept)
+        local hide = not HeaderButtonShown(db, key) or key == "copy" and Chat:MeterTabActive()
         btn.FlareUI_ForceHidden = hide
         if hide then
             btn:Hide()
@@ -1504,6 +1525,17 @@ function Chat:StyleHeaderButtonsBody(chatFrame)
     SetupBtn(_G.QuickJoinToastButton,   ICON_SOCIAL,   "social")
     SetupBtn(_G.ChatFrameChannelButton, ICON_CHANNELS, "channel")
     SetupBtn(_G.ChatFrameMenuButton,    ICON_MENU,     "menu")
+    -- Copy Chat: made the first time it's ticked; it copies the window whose header it is on
+    local copy = _G.FlareUI_ChatCopyHeader
+    if not copy and HeaderButtonShown(db, "copy") then
+        copy = CreateFrame("Button", "FlareUI_ChatCopyHeader", header)
+        copy:SetScript("OnClick", function(self)
+            for _, cf in Windows() do
+                if cf and cf.FlareUI_Skin == self:GetParent() then Chat:ShowCopyChat(cf) return end
+            end
+        end)
+    end
+    SetupBtn(copy, Chat.ICON_COPY, "copy")
 end
 
 --------------------------------------------------
@@ -1809,7 +1841,7 @@ function Chat:OpenContextMenu(tabButton, chatFrame)
         -- greyed out with all ten windows in use, as in Blizzard's menu
         local newWindow = rootDescription:CreateButton(NEW_CHAT_WINDOW, function()
             if DockLocked() then return end
-            local baseName = "New"
+            local baseName = L["New"]
             local name = baseName
             local count = 1
             while true do
@@ -1979,7 +2011,7 @@ function Chat:KillGeneralDockManager()
         -- the Gamepad UI's tab bar is Blizzard's own tabs, which sit in this dock (at alpha 0 they would
         -- be clickable but invisible): hidden outside the Gamepad UI only. In the Gamepad UI the tabs
         -- fade with the chat (Chat:FadeApply).
-        if ns.IsGamepadUI() and ns.FadeBlizzard then ns.FadeBlizzard(dock, Chat.fadeAlpha or 1) else dock:SetAlpha(0) end
+        if ns.IsGamepadUI() and ns.FadeBlizzard then ns.FadeBlizzard(dock, Chat.KeyHides() and 0 or Chat.fadeAlpha or 1) else dock:SetAlpha(0) end
         dock:EnableMouse(false)
         dock:SetScript("OnUpdate", nil); dock:SetScript("OnEnter", nil); dock:SetScript("OnLeave", nil)
 
@@ -2059,6 +2091,7 @@ function Chat:RefreshMeterTab()
     if state == self.meterTabState then return end
     self.meterTabState = state
     SetDockedTextShown(not active)
+    if _G.FlareUI_ChatCopyHeader then Chat:StyleHeaderButtons() end
     if not active then wipe(meterUnread) end
     for _, cf in Windows() do
         if cf and cf.FlareUI_TabBar then Chat:UpdateCustomTabs(cf, db) end
@@ -2241,12 +2274,8 @@ end
 -- the order. General stays first, as in Blizzard's chat.
 local TAB_MARKER_WIDTH, TAB_MARKER_HEIGHT = 2, 16
 
--- How many windows lead the dock list and stay put: General only. The Combat Log moves freely
--- (Blizzard only docks it second on a chat reset).
-local function FixedWindowCount()
-    return 1
-end
-
+-- General leads the dock list and stays put. The Combat Log moves freely (Blizzard only docks it second
+-- on a chat reset).
 local function IsFixedWindow(frame)
     return frame == GeneralDockManager.primary
 end
@@ -2617,10 +2646,9 @@ local function MoveDockedWindow(frame, before)
     if not list or IsFixedWindow(frame) then return end
     local from = tIndexOf(list, frame)
     if not from then return end
-    local first = FixedWindowCount() + 1       -- never in front of a fixed window
     table.remove(list, from)
     local to = before and tIndexOf(list, before) or (#list + 1)
-    if to < first then to = first end
+    if to < 2 then to = 2 end       -- never in front of General
     table.insert(list, to, frame)
     if to == from then return end
     dock.isDirty = true
@@ -2876,7 +2904,9 @@ function TabHit.Sync()
     local boxed = wipe(TabHit.boxed)
     for scrollFrame in pairs(TabHit.bars) do
         local barShown = scrollFrame.FlareUI_Docked and scrollFrame:IsVisible() and not ns.IsGamepadUI()
-        local sl, sr = scrollFrame:GetLeft(), scrollFrame:GetRight()
+        local sl, sr, bottom = scrollFrame:GetLeft(), scrollFrame:GetRight(), scrollFrame:GetBottom()
+        -- a place the game hides from addons: no boxes, the FlareUI tabs take the clicks
+        if not canaccessallvalues(sl, sr, bottom) then barShown, sl, bottom = false, nil, nil end
         local ss = scrollFrame:GetEffectiveScale()
         local count = math_max(#scrollFrame.buttons, scrollFrame.FlareUI_Hits and #scrollFrame.FlareUI_Hits or 0)
         for i = 1, count do
@@ -2887,7 +2917,7 @@ function TabHit.Sync()
                 local placed = false
                 if wanted then
                     local bl, br, bb, bt = btn:GetLeft(), btn:GetRight(), btn:GetBottom(), btn:GetTop()
-                    if bl and br and bb and bt then
+                    if canaccessallvalues(bl, br, bb, bt) and bl and br and bb and bt then
                         local bs = btn:GetEffectiveScale()
                         local left, right = math_max(bl * bs, sl * ss), math_min(br * bs, sr * ss)
                         if right - left >= 4 then
@@ -2917,7 +2947,7 @@ function TabHit.Sync()
                 end
             end
         end
-        scrollFrame.FlareUI_HitLeft, scrollFrame.FlareUI_HitBottom = sl, scrollFrame:GetBottom()
+        scrollFrame.FlareUI_HitLeft, scrollFrame.FlareUI_HitBottom = sl, bottom
     end
     for scrollFrame in pairs(TabHit.bars) do
         for _, btn in ipairs(scrollFrame.buttons) do TabHit.LetThrough(btn) end
@@ -2970,9 +3000,13 @@ function TabHit.Watch(scrollFrame)
     C_Timer.NewTicker(0.5, function()
         if InCombatLockdown() then return end
         for bar in pairs(TabHit.bars) do
-            if bar:IsVisible() and (bar:GetLeft() ~= bar.FlareUI_HitLeft or bar:GetBottom() ~= bar.FlareUI_HitBottom) then
-                TabHit.Sync()
-                return
+            if bar:IsVisible() then
+                local left, bottom = bar:GetLeft(), bar:GetBottom()
+                if not canaccessallvalues(left, bottom) then left, bottom = nil, nil end
+                if left ~= bar.FlareUI_HitLeft or bottom ~= bar.FlareUI_HitBottom then
+                    TabHit.Sync()
+                    return
+                end
             end
         end
     end)
@@ -3174,8 +3208,10 @@ function Chat:UpdateCustomTabs(chatFrame, db)
     scrollChild:SetWidth(math_max(1, totalWidth))
     -- the docked bars share one scroll (see Chat:SetTabScroll)
     if not popped then
-        local max = math_max(0, totalWidth - (scrollFrame:GetWidth() or 0))
-        scrollFrame:SetHorizontalScroll(math_min(Chat.tabScroll or 0, max))
+        local width = scrollFrame:GetWidth()
+        if canaccessvalue(width) then
+            scrollFrame:SetHorizontalScroll(math_min(Chat.tabScroll or 0, math_max(0, totalWidth - (width or 0))))
+        end
     end
     Chat.UpdateTabArrows(scrollFrame)
 end
@@ -3359,6 +3395,7 @@ end
 --   lays its lines out from the bottom up, so only the first is moved.
 --------------------------------------------------
 local EDIT_BOX_GAP = 1   -- px between the chat window's border and an edit box below / above it
+Chat.EDIT_BOX_GAP = EDIT_BOX_GAP
 -- Modern: the backdrop's top and bottom this far inside Blizzard's 32 px box, so it hugs one line of
 -- text (2 px outside was too tall). Blizzard art: 2 px outside, as its art.
 Chat.EDIT_BG_IN = 1   -- (30 px tall)
@@ -3819,6 +3856,7 @@ function Chat:StyleEditBox(chatFrame, db)
     end
     -- Misspelled: Forever's marks follow the box's new place and font
     Chat.MisspelledFollow(eb)
+    if chatFrame == _G.ChatFrame1 then Chat.PlaceNotices() end
 end
 
 --------------------------------------------------
@@ -3844,6 +3882,167 @@ function Chat.VolumeTip()
     end
     -- (rounded: 0.55 of the setting can come back as 0.54999)
     GameTooltip:AddLine(string_format("%d%%", math.floor(vol * 100 + 0.5)), r, g, 0)
+    -- (the Gamepad UI: neither the clicks nor the panel work there)
+    if not ns.IsGamepadUI() then
+        GameTooltip:AddLine(L["Click: mute. Wheel: volume. Right-click: all volumes."], 0.6, 0.6, 0.6)
+    end
+end
+
+-- THE VOLUME PANEL: right-click on the chat's Volume button or the Data Bar's. A slider for each of the game's five
+-- volumes and the device the sound plays on, with the game's own names, order and settings (Blizzard_SettingsDefinitions_Shared/Audio.lua). Nothing
+-- secure: it works in a fight. The look of the game's menus, as the Data Bar's teleports.
+Chat.VOLUMES = {
+    { "Sound_MasterVolume", "Sound_EnableAllSound", "MASTER_VOLUME" },
+    { "Sound_MusicVolume", "Sound_EnableMusic", "MUSIC_VOLUME" },
+    { "Sound_SFXVolume", "Sound_EnableSFX", "FX_VOLUME" },
+    { "Sound_AmbienceVolume", "Sound_EnableAmbience", "AMBIENCE_VOLUME" },
+    { "Sound_DialogVolume", "Sound_EnableDialog", "DIALOG_VOLUME" },
+}
+Chat.VOLUME_BOX = { ROW = 24, OUTPUT = 32, SIDE = 12, TOP = 8, BOTTOM = 15, SLIDER = 170, VALUE = 40, GAP = 6, WHEEL = 5 }
+
+-- the sliders to the game's volumes; a sound switched off in the game's options says so
+function Chat.FillVolumes()
+    local panel = Chat.volumePanel
+    if not (panel and panel:IsShown()) then return end
+    panel.filling = true
+    for _, row in ipairs(panel.rows) do
+        local value = math.floor((tonumber(C_CVar.GetCVar(row.cvar)) or 0) * 100 + 0.5)
+        row.slider:SetValue(value)
+        row.holder:UpdateStepperStates()
+        local off = C_CVar.GetCVar(row.enable) == "0"
+        row.value:SetText(off and (_G.OFF or "Off") or string_format("%d%%", value))
+        row.value:SetTextColor(off and 0.5 or 1, off and 0.5 or 1, off and 0.5 or 1)
+    end
+    panel.filling = nil
+end
+
+-- moved by the player: that volume, and its sound on again when it was off
+function Chat.SetVolumeRow(row, value)
+    if Chat.volumePanel.filling then return end
+    value = math_max(0, math_min(100, math.floor(value + 0.5)))
+    if value > 0 and C_CVar.GetCVar(row.enable) == "0" then C_CVar.SetCVar(row.enable, "1") end
+    C_CVar.SetCVar(row.cvar, value / 100)
+    Chat.FillVolumes()
+end
+
+-- the device the sound plays on, as in the game's Audio options: 0 is the system's default. The sound restarts,
+-- or it stays on the old device
+function Chat.SetSoundOutput(index)
+    if index == tonumber(C_CVar.GetCVar("Sound_OutputDriverIndex")) then return end
+    C_CVar.SetCVar("Sound_OutputDriverIndex", index)
+    Sound_GameSystem_RestartSoundSystem()
+end
+
+-- read again at each opening: a headset can come and go
+function Chat.FillSoundOutputs(menu)
+    menu:SetupMenu(function(_, root)
+        for index = 0, (Sound_GameSystem_GetNumOutputDrivers() or 0) - 1 do
+            root:CreateRadio(Sound_GameSystem_GetOutputDriverNameByIndex(index) or tostring(index),
+                function() return index == tonumber(C_CVar.GetCVar("Sound_OutputDriverIndex")) end,
+                function() Chat.SetSoundOutput(index) end)
+        end
+    end)
+end
+
+function Chat.BuildVolumePanel()
+    local box = Chat.VOLUME_BOX
+    local panel = CreateFrame("Frame", "FlareUI_VolumePanel", UIParent)
+    panel:SetFrameStrata("FULLSCREEN_DIALOG")
+    panel:SetClampedToScreen(true)
+    panel:EnableMouse(true)
+    panel:Hide()
+    panel.ground = panel:CreateTexture(nil, "BACKGROUND")
+    panel.ground:SetAtlas("common-dropdown-bg")
+    panel.ground:SetPoint("TOPLEFT", -10, 3)
+    panel.ground:SetPoint("BOTTOMRIGHT", 10, -3)
+    panel.ground:SetAlpha(0.925)
+    panel.rows = {}
+    local widest = 0
+    for i, volume in ipairs(Chat.VOLUMES) do
+        local row = CreateFrame("Frame", nil, panel)
+        panel.rows[i] = row
+        row.cvar, row.enable = volume[1], volume[2]
+        row:SetHeight(box.ROW)
+        row:SetPoint("TOPLEFT", box.SIDE, -box.TOP - (i - 1) * box.ROW)
+        row:SetPoint("RIGHT", -box.SIDE, 0)
+        row.label = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        row.label:SetPoint("LEFT")
+        row.label:SetText(_G[volume[3]] or volume[3])
+        widest = math_max(widest, row.label:GetUnboundedStringWidth() or 0)
+        row.value = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        row.value:SetPoint("RIGHT")
+        row.value:SetWidth(box.VALUE)
+        row.value:SetJustifyH("RIGHT")
+        row.value:SetWordWrap(false)
+        row.holder = CreateFrame("Frame", nil, row, "MinimalSliderWithSteppersTemplate")
+        row.holder:SetSize(box.SLIDER, 20)
+        row.holder:SetPoint("RIGHT", -box.VALUE - box.GAP, 0)
+        row.slider = row.holder.Slider
+        row.slider:SetMinMaxValues(0, 100)
+        row.slider:SetValueStep(1)
+        row.slider:SetObeyStepOnDrag(true)
+        row.slider:SetScript("OnValueChanged", function(_, value) Chat.SetVolumeRow(row, value) end)
+        local function Wheel(_, delta) Chat.SetVolumeRow(row, row.slider:GetValue() + delta * box.WHEEL) end
+        row:EnableMouseWheel(true)
+        row:SetScript("OnMouseWheel", Wheel)
+        row.slider:EnableMouseWheel(true)
+        row.slider:SetScript("OnMouseWheel", Wheel)
+    end
+    -- under them, the sound's device
+    local output = CreateFrame("Frame", nil, panel)
+    panel.output = output
+    output:SetHeight(box.OUTPUT)
+    output:SetPoint("TOPLEFT", box.SIDE, -box.TOP - #panel.rows * box.ROW)
+    output:SetPoint("RIGHT", -box.SIDE, 0)
+    output.label = output:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    output.label:SetPoint("LEFT")
+    output.label:SetText(_G.AUDIO_OUTPUT_DEVICE or "Output Device")
+    widest = math_max(widest, output.label:GetUnboundedStringWidth() or 0)
+    output.menu = CreateFrame("DropdownButton", nil, output, "WowStyle1DropdownTemplate")
+    output.menu:SetWidth(box.SLIDER + box.GAP + box.VALUE)
+    output.menu:SetPoint("RIGHT")
+    panel:SetSize(math.ceil(widest) + box.GAP + box.SLIDER + box.GAP + box.VALUE + 2 * box.SIDE,
+        #panel.rows * box.ROW + box.OUTPUT + box.TOP + box.BOTTOM)
+    -- a click anywhere else closes it; one on its button is that button's own (mute, or the right-click that closes it)
+    panel:SetScript("OnEvent", function(self, event)
+        if event == "CVAR_UPDATE" then Chat.FillVolumes() return end
+        if Chat.Over(self) or (self.owner and Chat.Over(self.owner)) then return end
+        -- (the list of devices reaches past the panel)
+        local list = output.menu.menu
+        if list and Chat.Over(list) then return end
+        self:Hide()
+    end)
+    panel:SetScript("OnShow", function(self)
+        self:RegisterEvent("GLOBAL_MOUSE_DOWN")
+        self:RegisterEvent("CVAR_UPDATE")
+    end)
+    panel:SetScript("OnHide", function(self) self:UnregisterAllEvents() end)
+    tinsert(UISpecialFrames, "FlareUI_VolumePanel")   -- Escape closes it
+    Chat.volumePanel = panel
+    return panel
+end
+
+-- Opens it by the button (above it, or below in the screen's top half); a second right-click closes it
+function Chat.VolumeMenu(owner)
+    if ns.IsGamepadUI() then return end
+    local panel = Chat.volumePanel or Chat.BuildVolumePanel()
+    if panel:IsShown() and panel.owner == owner then panel:Hide() return end
+    panel.owner = owner
+    if GameTooltip:IsOwned(owner) then GameTooltip:Hide() end
+    -- (by numbers, in the screen's own scale: the chat's button has a scale of its own)
+    local scale = owner:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local left, bottom = owner:GetLeft(), owner:GetBottom()
+    if not canaccessallvalues(left, bottom) then left, bottom = nil, nil end
+    left, bottom = (left or 0) * scale, (bottom or 0) * scale
+    panel:ClearAllPoints()
+    if bottom < UIParent:GetHeight() / 2 then
+        panel:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom + owner:GetHeight() * scale + 2)
+    else
+        panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, bottom - 2)
+    end
+    Chat.FillSoundOutputs(panel.output.menu)
+    panel:Show()
+    Chat.FillVolumes()
 end
 
 function Chat:SetupVolumeButton(chatFrame, db)
@@ -3866,7 +4065,7 @@ function Chat:SetupVolumeButton(chatFrame, db)
                 btn:HookScript("OnMouseUp", HeaderButtonUp)
             end
             ns.BronzeIcon.Apply(btn.FlareUI_Icon, tex, color)
-            if btn:IsMouseOver() then ns.BronzeIcon.Paint(btn.FlareUI_Icon, color, true) end
+            if Chat.Over(btn) then ns.BronzeIcon.Paint(btn.FlareUI_Icon, color, true) end
         end
     end
 
@@ -3874,7 +4073,7 @@ function Chat:SetupVolumeButton(chatFrame, db)
         btn = CreateFrame("Button", nil, chatFrame.FlareUI_Skin)
         chatFrame.FlareUI_VolumeBtn = btn
         btn:SetSize(28, 28)
-        btn:RegisterForClicks("LeftButtonUp")
+        btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         btn:EnableMouseWheel(true)
 
         btn:SetScript("OnEnter", function(self)
@@ -3904,10 +4103,12 @@ function Chat:SetupVolumeButton(chatFrame, db)
             if SELECTED_CHAT_FRAME then Chat:ShowChatFrame(SELECTED_CHAT_FRAME, GetDb()) end
         end)
 
-        btn:SetScript("OnClick", function(self)
+        btn:SetScript("OnClick", function(self, button)
+            if button == "RightButton" then Chat.VolumeMenu(self) return end
             local current = tonumber(C_CVar.GetCVar("Sound_MasterVolume")) or 0
-            if current > 0 then self.prevVolume = current; C_CVar.SetCVar("Sound_MasterVolume", 0)
-            else local restore = self.prevVolume or 1; C_CVar.SetCVar("Sound_MasterVolume", restore) end
+            -- (one memory for every window's button: muted on one, another brings the same volume back)
+            if current > 0 then Chat.volumeWas = current; C_CVar.SetCVar("Sound_MasterVolume", 0)
+            else C_CVar.SetCVar("Sound_MasterVolume", Chat.volumeWas or 1) end
             if GameTooltip:IsOwned(self) then self:GetScript("OnEnter")(self) end
         end)
     end
@@ -4224,6 +4425,7 @@ function Chat:StyleChatFrame(chatFrame, db)
             if frameParam.FlareUI_IgnoreAlpha or ns.IsGamepadUI() then return end
             local chatDb = GetDb()
             local target = chatDb and not Chat.Fades(chatDb) and 1 or frameParam.FlareUI_TargetAlpha
+            if Chat.KeyHides() then target = 0 end
             if target and math_abs(alpha - target) > 0.001 then
                 frameParam.FlareUI_IgnoreAlpha = true
                 frameParam:SetAlpha(target)
@@ -4399,6 +4601,7 @@ end
 
 function Chat:SetChatFrameAlpha(chatFrame, alpha)
     if not chatFrame or chatFrame:IsForbidden() then return end
+    if Chat.KeyHides() then alpha = 0 end
     -- the Gamepad UI: the controller focuses the chat (LB+RB+Down), so its alpha is never written there;
     -- an animation fades it (GamepadMode.lua ns.FadeBlizzard). The idle box and the meter tab are off there.
     if ns.IsGamepadUI() and ns.FadeBlizzard then
@@ -4428,7 +4631,9 @@ function Chat:FadeApply(alpha)
     Chat.ApplyWindowFades()
     -- the Gamepad UI's tab bar is Blizzard's tabs in the dock: they fade with the chat
     local dock = _G.GeneralDockManager
-    if dock and ns.IsGamepadUI() and ns.FadeBlizzard and not dock:IsForbidden() then ns.FadeBlizzard(dock, alpha) end
+    if dock and ns.IsGamepadUI() and ns.FadeBlizzard and not dock:IsForbidden() then
+        ns.FadeBlizzard(dock, Chat.KeyHides() and 0 or alpha)
+    end
 end
 
 -- The pointer on a header button, or on the meter in the Meter tab
@@ -4470,13 +4675,17 @@ end
 
 -- Reasons that show the chat whatever its Visibility: an open edit box (typing), a window with the
 -- gamepad (the Gamepad UI's chat), Ignore Chat Fade on the Meter tab, Settings > Chat open
-function Chat.ChatWanted()
+function Chat.InUse()
     if Chat.settingsPreview or Chat.Typing() then return true end
     if ns.IsGamepadUI() then
         for _, cf in Windows() do
             if cf and not cf:IsForbidden() and cf.HasGamepadFocus and cf:IsVisible() and cf:HasGamepadFocus() then return true end
         end
     end
+    return false
+end
+function Chat.ChatWanted()
+    if Chat.InUse() then return true end
     if Chat:MeterTabActive() and ns.DamageMeter:ChatTabIgnoresFade() then return true end
     return false
 end
@@ -4495,7 +4704,7 @@ Chat.LINE_MIN_VISIBLE = 3    -- shortest time a line stays
 function Chat.KeepMessages(chatFrame, db)
     local text = chatFrame and chatFrame.FontStringContainer
     if not (text and text.SetIgnoreParentAlpha) then return end
-    local on = db and db.keepMessages and true or false
+    local on = db and db.keepMessages and not Chat.KeyHides() and true or false
     if text.FlareUI_KeepMessages ~= on then
         text.FlareUI_KeepMessages = on
         text:SetIgnoreParentAlpha(on)
@@ -4569,7 +4778,8 @@ end
 -- typing, the gamepad, the settings page, a fade group) still show every window.
 Chat.windowHolds = {}   -- [window or "dock"] = GetTime() until which it stays up
 
-local function HoldKey(chatFrame) return IsPopped(chatFrame) and chatFrame or "dock" end
+-- (nil: the dock)
+local function HoldKey(chatFrame) return chatFrame and IsPopped(chatFrame) and chatFrame or "dock" end
 
 -- How long a reason to show holds the chat: Fade Delay, and never less than HOLD_MIN. (At Fade Delay 0
 -- a hold would end the moment it began, so the pointer and every ticked condition would never show the
@@ -4606,7 +4816,7 @@ function Chat.HoldMouseWindows(now)
         end
     end
     if not any and Chat.MouseOverHeader() then
-        Chat.windowHolds.dock = math_max(Chat.windowHolds.dock or 0, now + Chat.HoldTime())
+        HoldWindow(nil, now)
         any = true
     end
     return any
@@ -4625,12 +4835,15 @@ function Chat.FadeHold(ruled, mouseOK)
     if not GetDb() then return true end
     local now = GetTime()
     if ruled or Chat.ChatWanted() then
+        -- newly held: a window that faded alone comes back, though the fader's own alpha stays the same
+        if Chat.holdUntil <= now then Chat.windowsChanged = true end
         Chat.holdUntil = math_max(Chat.holdUntil, now + Chat.HoldTime())
     end
     if mouseOK then Chat.HoldMouseWindows(now) end
     local held = now < Chat.holdUntil
     for key, untilTime in pairs(Chat.windowHolds) do
-        if now < untilTime then held = true else Chat.windowHolds[key] = nil end
+        -- (gone from the list, the ticker can't see it ran out: it is told)
+        if now < untilTime then held = true else Chat.windowHolds[key], Chat.windowsChanged = nil, true end
     end
     Chat.lastHeld = held
     if held then Chat.StartWindowTicker() end
@@ -4704,7 +4917,10 @@ function Chat.ApplyWindowFades(elapsed)
             Chat:SetChatFrameAlpha(cf, value)
         end
     end
-    if moving and not elapsed then Chat.StartWindowTicker() end
+    if moving and not elapsed then
+        Chat.StartWindowTicker()
+        Chat.windowTicker.moving = true   -- (one already running at rest would skip its passes)
+    end
     return moving
 end
 
@@ -4724,6 +4940,7 @@ function Chat.StartWindowTicker()
             local now = GetTime()
             local anyOwn, ran = false, false
             local last = self.lastPass or 0
+            if Chat.holdUntil > last and Chat.holdUntil <= now then ran = true end
             for _, untilTime in pairs(Chat.windowHolds) do
                 if now < untilTime then anyOwn = true end
                 if untilTime > last and untilTime <= now then ran = true end
@@ -4742,6 +4959,46 @@ function Chat.StartWindowTicker()
     end
     if not ticker:IsShown() then ticker.moving = nil; ticker.wait = 0; ticker:Show() end
 end
+
+-- SHOW/HIDE CHAT (Key Bindings > AddOns > FlareUI): the key hides every chat window, whatever the chat's
+-- Visibility, new lines, the pointer or Keep Messages Shown say, and pressed again gives them back. Alpha only,
+-- so it works in a fight. Typing, the settings page and Edit Mode show it meanwhile. Not saved: a reload shows it.
+BINDING_NAME_FLAREUI_CHAT = L["Show/Hide Chat"]
+function Chat.KeyHides() return Chat.keyHidden == true and not Chat.keyPeek end
+function Chat.KeyPeek()
+    local editMode = _G.EditModeManagerFrame
+    return editMode ~= nil and editMode:IsShown() or Chat.InUse()
+end
+function Chat.ApplyKeyHidden()
+    local db = GetDb()
+    for _, cf in Windows() do
+        if cf and cf.FlareUI_Skin and not cf:IsForbidden() then Chat.KeepMessages(cf, db) end
+    end
+    Chat.windowsChanged = true
+    Chat:FadeApply(Chat.fadeAlpha or 1)
+end
+function Chat:ToggleHidden()
+    local db, first = GetDb(), _G.ChatFrame1
+    -- (the chat module off, or another chat addon's windows)
+    if not (db and db.enabled and first and first.FlareUI_Skin) then return end
+    Chat.keyHidden = not Chat.keyHidden or nil
+    Chat.keyPeek = Chat.keyHidden and Chat.KeyPeek() or nil
+    if not Chat.keyWatcher then
+        Chat.keyWatcher = CreateFrame("Frame")
+        Chat.keyWatcher:SetScript("OnUpdate", function(self, elapsed)
+            self.wait = (self.wait or 0) + elapsed
+            if self.wait < 0.05 then return end
+            self.wait = 0
+            local peek = Chat.KeyPeek() or nil
+            if peek == Chat.keyPeek then return end
+            Chat.keyPeek = peek
+            Chat.ApplyKeyHidden()
+        end)
+    end
+    Chat.keyWatcher:SetShown(Chat.keyHidden == true)
+    Chat.ApplyKeyHidden()
+end
+function FlareUI_ToggleChat() Chat:ToggleHidden() end
 
 -- Shows the chat (fading in) and restarts its hold
 function Chat:ShowChatFrame(chatFrame, db)
@@ -5138,6 +5395,10 @@ function Chat:ShouldLoad()
     if db and not db.whisperSoundV2 then
         if db.whisperSound == "off" then db.whisperSound = "whisper" end
         db.whisperSoundV2 = true
+    end
+    -- a sound from another addon was once saved as "lsm" alone, which plays nothing: the kind's default again
+    for key, default in pairs({ whisperSound = "whisper", guildSound = "off", raidLeaderSound = "off" }) do
+        if db and db[key] == "lsm" then db[key] = default end
     end
     Chat.ApplyWhisperMute()
     return not other
@@ -5751,7 +6012,7 @@ function Chat:SaveHistory()
     end)
 
     if not success then
-        print(string_format("|cffff0000FlareUI Chat:|r Failed to save chat history: %s", tostring(err)))
+        ns.LogError("chat history", err)
     end
 end
 
@@ -5911,7 +6172,8 @@ end
 function Chat.DrawSampleWindow(skin, db, width, height, tabs)
     skin:SetSize(width, height)
     Chat.WindowBackdrop(skin, db)
-    local icons = { social = ICON_SOCIAL, channel = ICON_CHANNELS, menu = ICON_MENU, volume = Chat.VolumeIcon() }
+    local icons = { social = ICON_SOCIAL, channel = ICON_CHANNELS, menu = ICON_MENU, volume = Chat.VolumeIcon(),
+                    copy = Chat.ICON_COPY }
     local shown = 0
     for key, btn in pairs(skin.Buttons) do
         if HeaderButtonShown(db, key) then
@@ -5970,7 +6232,7 @@ function Chat.SampleLine(db, spec, size)
         return blizzardStamp .. body
     end
     local stamp, rest = "", blizzardStamp .. body
-    if db.betterTimestamps or sayTag then stamp, rest = blizzardStamp, body end
+    if db.betterTimestamps or sayTag or (db.formatNPC and NPC_EVENTS[chatType]) then stamp, rest = blizzardStamp, body end
     local icons = ""
     if senderIcons and sender then
         icons = Lines.IconMarkup(sender[1], sender[2], sender[3], size, db.raceIcons, db.classIcons)
@@ -6066,7 +6328,8 @@ function Chat.SampleDb(db, spec)
 end
 
 function Chat.DrawSample(f)
-    local db = Chat.SampleDb(GetDb(), ns.SettingsPreview and ns.SettingsPreview.activeSpec)
+    -- (the saved settings, not GetDb: it gives none while another chat addon draws the chat, and the picture still shows)
+    local db = Chat.SampleDb(ns.db and ns.db.profile and ns.db.profile.chat, ns.SettingsPreview and ns.SettingsPreview.activeSpec)
     if not db then f:Hide() return 0, 0 end
     local look = Chat.sampleLook
     local width, height = Chat.SampleWindowSize()

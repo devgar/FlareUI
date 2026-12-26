@@ -20,21 +20,22 @@ SB.SIZE = 30         -- a small action button's side (SmallActionButtonTemplate)
 SB.LEVEL = 180       -- over bars 1-8 (OB.BarLevel), as Blizzard's pet bar sits over its bars
 SB.RANGE_TIME = 0.2  -- the pet bar's range check (PetActionBarMixin:OnUpdate, TOOLTIP_UPDATE_TIME)
 
--- small = true: OB.Defaults gives these their own defaults. hide: Visibility's Hide Bars switch
+-- small = true: OB.Defaults gives these their own defaults. hide: Visibility's Hide Bars switch. tick: the bar's
+-- checkbox in Blizzard's Edit Mode window (Enum.EditModeAccountSetting)
 SB.BARS = {
-    { key = "stance", blizz = "StanceBar", name = "FlareUI_StanceBar", buttons = 10, small = true,
+    { key = "stance", blizz = "StanceBar", tick = "ShowStanceBar", name = "FlareUI_StanceBar", buttons = 10, small = true,
       label = "HUD_EDIT_MODE_STANCE_BAR_LABEL", fallback = "Stance Bar", hide = "hideStanceBar",
       driver = "[petbattle][vehicleui][overridebar][possessbar] hide; show", y = 100 },
-    { key = "pet", blizz = "PetActionBar", name = "FlareUI_PetBar", buttons = 10, small = true,
+    { key = "pet", blizz = "PetActionBar", tick = "ShowPetActionBar", name = "FlareUI_PetBar", buttons = 10, small = true,
       label = "HUD_EDIT_MODE_PET_ACTION_BAR_LABEL", fallback = "Pet Bar", hide = "hidePetBar",
       driver = "[petbattle][vehicleui][overridebar] hide; [@pet,exists] show; hide", y = 140 },
-    { key = "possess", blizz = "PossessActionBar", name = "FlareUI_PossessBar", buttons = 2, small = true,
+    { key = "possess", blizz = "PossessActionBar", tick = "ShowPossessActionBar", name = "FlareUI_PossessBar", buttons = 2, small = true,
       label = "HUD_EDIT_MODE_POSSESS_ACTION_BAR_LABEL", fallback = "Possess Bar", hide = "hidePossessBar",
       driver = "[possessbar] show; hide", y = 180 },
     -- the shaman's totem bar: Blizzard's whole bar (summon, slots, the three pages, recall, the flyout) moves in as
     -- it is, laid out by Blizzard's own code, and turned by Orientation and Growth (SB.TurnTotems); its Scale is the
     -- profile's (ActionBars.lua TotemSizeSetting)
-    { key = "totem", blizz = "MultiCastActionBarFrame", name = "FlareUI_TotemBar", totem = true, small = true,
+    { key = "totem", blizz = "MultiCastActionBarFrame", tick = "ShowTotemActionBar", name = "FlareUI_TotemBar", totem = true, small = true,
       label = "HUD_EDIT_MODE_TOTEM_ACTION_BAR_LABEL", fallback = "Totem Bar", hide = "hideTotemBar",
       driver = "[petbattle][vehicleui][overridebar] hide; show", y = 220 },
 }
@@ -101,7 +102,7 @@ function SB.Get(def, field, fallback)
     return value
 end
 
-function SB.Set(def, field, value)
+function SB.Put(def, field, value)
     local store = OB.Store()
     if not store then return end
     local s = rawget(store, def.key)
@@ -111,6 +112,9 @@ function SB.Set(def, field, value)
         store[def.key] = s
     end
     s[field] = value
+end
+function SB.Set(def, field, value)
+    SB.Put(def, field, value)
     SB.Layout(def)
 end
 
@@ -155,7 +159,7 @@ end
 -- Edit Mode's preview of a slot: Blizzard shows no pet buttons without a pet, so the bar could
 -- not be placed by its look. An empty button's slot and frame, Blizzard's art (the small button's, no bar art),
 -- drawn on the grid: under the buttons, so a real one covers it.
-SB.PREVIEW_FRAME = 34   -- the thick frame round a 30 px button (51 x 51 round 45: ActionBarsOwn UpdateButtonArt)
+SB.PREVIEW_FRAME = 35   -- the thick frame of a 30 px button (Blizzard's SmallActionButtonMixin:UpdateButtonArt)
 function SB.MakePreview(grid, slot)
     local art = grid:CreateTexture(nil, "BACKGROUND")
     art:SetAtlas("ui-hud-actionbar-iconframe-slot")
@@ -163,20 +167,23 @@ function SB.MakePreview(grid, slot)
     local frame = grid:CreateTexture(nil, "BORDER")
     frame:SetAtlas("UI-HUD-ActionBar-IconFrame-AddRow")
     frame:SetSize(SB.PREVIEW_FRAME, SB.PREVIEW_FRAME)
-    frame:SetPoint("CENTER", slot, "CENTER")
+    -- from the corner, as on a button: the art's shadow is on its right and bottom, so centred it sat off the slot
+    frame:SetPoint("TOPLEFT", slot, "TOPLEFT")
     if ns.ActionBars and ns.ActionBars.TintArt then ns.ActionBars.TintArt(frame) end
     art:Hide()
     frame:Hide()
     slot.previewArt, slot.previewFrame = art, frame
 end
 
--- the previews show in Edit Mode only, one per button the bar lays out
+-- the previews show in Edit Mode only, one per button the bar lays out, and only where Blizzard's button is hidden:
+-- a shown one draws its own frame, a little off this one, and the two made a double border
 function SB.UpdatePreview(def)
     local holder = SB.holders[def.key]
     if not (holder and holder.slots) then return end
-    local count = SB.Count(def)
+    local count, buttons = SB.Count(def), SB.Buttons(def)
     for i, slot in ipairs(holder.slots) do
-        local show = OB.editing and i <= count or false
+        local button = buttons[i]
+        local show = OB.editing and i <= count and not (holder.took and button and button:IsShown()) or false
         if slot.previewArt then
             slot.previewArt:SetShown(show)
             slot.previewFrame:SetShown(show)
@@ -202,6 +209,10 @@ function SB.TakeButtons(def)
             button:SetParent(holder.grid)
             button:ClearAllPoints()
             button:SetPoint("CENTER", slot, "CENTER")
+            -- (a pet summoned or gone with Edit Mode open)
+            local function Again() if OB.editing then SB.UpdatePreview(def) end end
+            button:HookScript("OnShow", Again)
+            button:HookScript("OnHide", Again)
         end
     end
 end
@@ -327,7 +338,7 @@ function SB.TotemScale()
     return math.max(0.5, math.min(2, (tonumber(db and db.totemScale) or 100) / 100))
 end
 
--- how many buttons the bar lays out: the stance bar's forms (all ten in Edit Mode, as Blizzard's), the others all
+-- how many buttons the bar lays out: the stance bar's forms (all ten in Edit Mode for a class without any), the others all
 function SB.Count(def)
     if def.key ~= "stance" then return def.buttons end
     local n = GetNumShapeshiftForms and GetNumShapeshiftForms() or 0
@@ -366,6 +377,50 @@ function SB.GrowthEdge(s)
     return growth == "FORWARD" and "LEFT" or "RIGHT"
 end
 
+-- With Growth, a bar's saved spot is its box's, the bar with every slot (SB.Layout), while Edit Mode reports where
+-- the bar itself stands, forms and all. What to add to the bar's spot for the box's: both share the edge that stays
+-- put and the middle of the other side
+function SB.BoxShift(def, s)
+    local edge = not def.totem and SB.GrowthEdge(s)
+    if not edge then return 0, 0 end
+    local scale = math.max(0.5, math.min(2, (tonumber(s.size) or 100) / 100))
+    local w, h = SB.GridSize(s, SB.Count(def))
+    local bw, bh = SB.GridSize(s, def.buttons)
+    local dw, dh = (bw - w) * scale, (bh - h) * scale
+    local point = s.point or "BOTTOM"
+    -- how far each saved point is from the bar's middle, and each box's middle from the bar's
+    local px = point:find("LEFT") and -1 or point:find("RIGHT") and 1 or 0
+    local py = point:find("BOTTOM") and -1 or point:find("TOP") and 1 or 0
+    local cx = edge == "LEFT" and 1 or edge == "RIGHT" and -1 or 0
+    local cy = edge == "BOTTOM" and 1 or edge == "TOP" and -1 or 0
+    return (px + cx) * dw / 2, (py + cy) * dh / 2
+end
+function SB.OnMoved(holder, layoutName, ...)
+    OB.OnBarMoved(holder, layoutName, ...)
+    local store = OB.Store(layoutName)
+    local s = store and rawget(store, holder.def.key)
+    if type(s) ~= "table" or not s.point then return end
+    local dx, dy = SB.BoxShift(holder.def, s)
+    s.x, s.y = s.x + dx, s.y + dy
+end
+-- Growth picked: the bar stays where it is, only what it does with the next form changes
+function SB.SetGrowth(def, value)
+    local old = OB.Settings(def)
+    local dx, dy = SB.BoxShift(def, old)
+    local x, y = (old.point and old.x or 0) - dx, (old.point and (old.y or 0) or def.y) - dy
+    local growth = value ~= "CENTRE" and value or nil
+    local s = {}
+    for k, v in pairs(old) do s[k] = v end
+    s.growth = growth
+    dx, dy = SB.BoxShift(def, s)
+    if old.point or dx ~= 0 or dy ~= 0 then
+        SB.Put(def, "point", old.point or "BOTTOM")
+        SB.Put(def, "x", x + dx)
+        SB.Put(def, "y", y + dy)
+    end
+    SB.Set(def, "growth", growth)
+end
+
 function SB.FormCount()
     return GetNumShapeshiftForms and GetNumShapeshiftForms() or 0
 end
@@ -400,7 +455,7 @@ function SB.Layout(def, layoutName)
     local edge = not def.totem and SB.GrowthEdge(s)
     if OB.Pin(holder, s.pin) then
     elseif edge then
-        -- Growth: the bar as Edit Mode placed it (every slot) is the box; one edge of it stays put
+        -- Growth: the saved spot is the box's, the bar with every slot (SB.OnMoved); one edge of it stays put
         local box = holder.growBox or CreateFrame("Frame", nil, UIParent)
         holder.growBox = box
         local fw, fh = SB.GridSize(s, def.buttons)
@@ -445,9 +500,28 @@ function SB.Hidden(def)
     return V and V.BarHidden and V.BarHidden(def.hide) or false
 end
 
+-- the bar's checkbox in Blizzard's Edit Mode window; unticked, the bar shows there only when it would in play, as
+-- Blizzard's own does. Can't be told: ticked
+function SB.Ticked(def)
+    local manager, settings = _G.EditModeManagerFrame, Enum.EditModeAccountSetting
+    local setting = settings and settings[def.tick]
+    if not (setting and manager and manager.GetAccountSettingValueBool and manager.accountSettings) then return true end
+    local ok, on = pcall(manager.GetAccountSettingValueBool, manager, setting)
+    return not ok or on ~= false
+end
+-- a checkbox clicked: the bars follow at once
+function SB.WatchTicks()
+    local manager = _G.EditModeManagerFrame
+    if SB.ticksWatched or not (manager and manager.OnAccountSettingChanged) then return end
+    SB.ticksWatched = true
+    hooksecurefunc(manager, "OnAccountSettingChanged", function()
+        if OB.editing then SB.UpdateVisibilityAll() end
+    end)
+end
+
 function SB.Driver(def)
     if SB.Hidden(def) or not SB.Shown(def) then return "hide" end
-    if OB.editing then return "show" end
+    if OB.editing and SB.Ticked(def) then return "show" end
     if def.key == "stance" and (not GetNumShapeshiftForms or GetNumShapeshiftForms() == 0) then return "hide" end
     return def.driver
 end
@@ -586,7 +660,7 @@ function SB.Settings(def)
           end,
           desc = L["Which way the bar grows as you learn more forms. Centre grows both ways."],
           get = function() return SB.Get(def, "growth", "CENTRE") end,
-          set = function(_, value) SB.Set(def, "growth", value ~= "CENTRE" and value or nil) end })
+          set = function(_, value) SB.SetGrowth(def, value) end })
     end
     if not ns.EditSections then return rows end
     local Section, settings = ns.EditSections()
@@ -598,7 +672,7 @@ function SB.AddEditMode()
     for _, def in ipairs(SB.BARS) do
         local holder = SB.holders[def.key]   -- (none where the game has no such bar)
         if holder then
-            LEM:AddFrame(holder, OB.OnBarMoved, { point = "BOTTOM", x = 0, y = def.y }, holder.editModeName)
+            LEM:AddFrame(holder, SB.OnMoved, { point = "BOTTOM", x = 0, y = def.y }, holder.editModeName)
             if LEM.SetFramePinnable then LEM:SetFramePinnable(holder, true) end
             -- (Visibility.lua adds the totem bar's Scale, and Fading on every bar)
             LEM:AddFrameSettings(holder, function() return SB.Settings(def) end)

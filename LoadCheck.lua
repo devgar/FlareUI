@@ -5,6 +5,7 @@ local _, ns = ...
 -- First in the TOC and needs nothing else, so it still runs when other files didn't load.
 -- Without the libraries most files stop on their first lines and the errors stay hidden.
 --------------------------------------------------
+
 --------------------------------------------------
 -- EVERY FLAREUI ERROR INTO THE LOG (/fui errors, Core.lua ns.LogError)
 -- An error in any event handler, hook or file load goes to the game's error handler alone. FlareUI reads
@@ -19,6 +20,17 @@ function ns.Print(text, isError)
     text = tostring(text or "")
     if isError then text = "|cffff4040" .. text .. "|r" end
     print("|cff00ccffFlareUI:|r " .. text)
+end
+
+-- A module that could not start: one line the player can act on, the detail to the error log. module: its
+-- saved table's name, shown as the settings name it
+function ns.StartFailed(module, err)
+    local title = module
+    for _, m in pairs(ns.Settings and ns.Settings.modules or {}) do
+        if m.enabled == module:lower() .. ".enabled" then title = m:Title() end
+    end
+    ns.Print(ns.L["%s couldn't start. Please report it on Discord."]:format(title), true)
+    ns.LogError(module .. " start", err)
 end
 
 local Errors = { PATH = "AddOns[/\\]FlareUI[/\\]", MAX_TEXT = 900, MAX_EARLY = 20, LINES = 12 }

@@ -23,7 +23,7 @@ S:Module{
 
 
 -- GAMEPLAY ---------------------------------------
--- three sections, in pairs: Convenience, Map & Mail, Combat; a section shows where its first row registers, so keep this order
+-- three sections: Convenience, Map & Mail, Combat; a section shows where its first row registers, so keep this order
 -- (Auto Accept and Auto Turn-In Quests are on the Quest Tracker page)
 -- Convenience, in pairs: casting and alert sounds, fishing, the movers, NPCs, then accepting for you. Nameplate
 -- Combo Points stays last: it shows alone, only with the Nameplates module off
@@ -55,6 +55,19 @@ S:Row{ key = "qol.charEnchants", kind = "dropdown", tab = "gameplay", section = 
     end,
     resetValue = function() return S:DefaultPath("tweaks.charEnchants") or "off" end,
     apply = function() if ns.CharacterEnchants then ns.CharacterEnchants.Update() end end }
+-- macros that name the best food, water, potion or bandage carried (SmartMacros.lua). A toggle dropdown, saved as
+-- "none" or the ticked tokens. Apply(true): a macro just ticked goes on the cursor
+local SMART_MACROS_SPEC = { exclusive = { "none" }, tokens = { "health", "mana", "bandage" }, empty = "none" }
+S:Row{ key = "qol.smartMacros", kind = "dropdown", tab = "gameplay", section = "qol.other", toggles = SMART_MACROS_SPEC,
+    choices = { "none", { divider = true }, "health", "mana", "bandage" },
+    get = function() return S:GetPath("tweaks.smartMacros") or "none" end,
+    set = function(value)
+        local on, picked = ns.Conditions.Set(value, SMART_MACROS_SPEC), {}
+        for _, token in ipairs(SMART_MACROS_SPEC.tokens) do if on[token] then picked[#picked + 1] = token end end
+        S:SetPath("tweaks.smartMacros", #picked > 0 and table.concat(picked, ",") or "none")
+    end,
+    resetValue = function() return S:DefaultPath("tweaks.smartMacros") or "none" end,
+    apply = function() if ns.SmartMacros then ns.SmartMacros.Apply(true) end end }
 -- the one exception to "nameplates only on the Nameplates page": combo points under Blizzard's plates,
 -- for those who keep the module off. Gone while it's on: it has its own (np.comboPoints).
 S:Row{ key = "qol.plateCombo", half = true, tab = "gameplay", section = "qol.other", path = "tweaks.plateCombo",
@@ -72,18 +85,20 @@ S:Row{ key = "qol.plateLevel", half = true, tab = "gameplay", section = "qol.oth
     hidden = function() return S:GetPath("nameplates.enabled") and true or false end,
     disabled = function() return ns.Nameplates and ns.Nameplates.OtherAddon and ns.Nameplates.OtherAddon() and true or false end }
 -- Map & Mail
--- World Map: Stop Fading While Moving, Zone Levels and Unexplored Areas as toggles, each its own saved switch
+-- World Map: Stop Fading While Moving, Zone Levels, Unexplored Areas and the pins (MapPins.lua) as toggles, each its own saved switch
 -- (were three switches: qol.mapFade, qol.zoneLevels, qol.mapReveal). "fade" saves tweaks.mapNoFade: the old
 -- tweaks.mapFade turned on a fade the game already has (Tweaks.ApplyMapFade)
-local WORLD_MAP = { { "fade", "tweaks.mapNoFade" }, { "zoneLevels", "tweaks.zoneLevels" }, { "reveal", "tweaks.mapReveal" } }
-local WORLD_MAP_SPEC = { exclusive = { "none" }, tokens = { "fade", "zoneLevels", "reveal" }, empty = "none" }
+local WORLD_MAP = { { "fade", "tweaks.mapNoFade" }, { "zoneLevels", "tweaks.zoneLevels" }, { "reveal", "tweaks.mapReveal" },
+    { "dungeons", "tweaks.mapDungeons" }, { "flights", "tweaks.mapFlights" }, { "boats", "tweaks.mapBoats" } }
+local WORLD_MAP_SPEC = { exclusive = { "none" }, empty = "none",
+    tokens = { "fade", "zoneLevels", "reveal", "dungeons", "flights", "boats" } }
 local function WorldMapValue(read)
     local on = {}
     for _, t in ipairs(WORLD_MAP) do if read(t[2]) then on[#on + 1] = t[1] end end
     return #on > 0 and table.concat(on, ",") or "none"
 end
 S:Row{ key = "qol.worldMap", kind = "dropdown", tab = "gameplay", section = "qol.mapMail", toggles = WORLD_MAP_SPEC,
-    choices = { "none", { divider = true }, "fade", "zoneLevels", "reveal" },
+    choices = { "none", { divider = true }, "fade", "zoneLevels", "reveal", "dungeons", "flights", "boats" },
     get = function() return WorldMapValue(function(p) return S:GetPath(p) end) end,
     set = function(value)
         local on = ns.Conditions.Set(value, WORLD_MAP_SPEC)
@@ -93,6 +108,7 @@ S:Row{ key = "qol.worldMap", kind = "dropdown", tab = "gameplay", section = "qol
     apply = function()
         Refresh()
         if ns.MapReveal then ns.MapReveal:Refresh() end
+        if ns.MapPins then ns.MapPins:Refresh() end
     end }
 S:Row{ key = "qol.way", half = true, tab = "gameplay", section = "qol.mapMail", path = "tweaks.way", reload = true, disabled = WayTaken }
 S:Row{ key = "qol.mailBook", half = true, tab = "gameplay", section = "qol.mapMail", path = "tweaks.mailBook", apply = Refresh }
@@ -101,7 +117,15 @@ S:Row{ key = "qol.flightDestinations", half = true, tab = "gameplay", section = 
     apply = function() if ns.FlightDestinations then ns.FlightDestinations:Refresh() end end }
 -- Open Flight Map at Once last, beside the flight list
 S:Row{ key = "qol.taxiMap", half = true, tab = "gameplay", section = "qol.mapMail", path = "tweaks.taxiMap" }
--- Combat: Scrolling Combat Text (ScrollingText.lua); where it goes and its sizes are in Edit Mode
+-- Combat: the equipment set for each talent group (EquipmentSets.lua), kept per character, not in the profile
+for group, key in ipairs({ "qol.setPrimary", "qol.setSecondary" }) do
+    S:Row{ key = key, kind = "choice", half = true, tab = "gameplay", section = "qol.combat",
+        choices = function() return ns.EquipmentSets and ns.EquipmentSets.TalentChoices() or { { "none", ns.L["None"] } } end,
+        get = function() return ns.EquipmentSets and ns.EquipmentSets.TalentSet(group) or "none" end,
+        set = function(value) if ns.EquipmentSets then ns.EquipmentSets.SetTalentSet(group, value) end end,
+        resetValue = function() return "none" end }
+end
+-- Scrolling Combat Text (ScrollingText.lua); where it goes and its sizes are in Edit Mode
 S:Row{ key = "qol.scrollingText", tab = "gameplay", section = "qol.combat", path = "tweaks.scrollingText", reload = true }
 -- EXTRAS (tab key "interface"): Hide Clutter, then Camera and Controller
 -- the raid manager, which works with Quality of Life off (ignoreModule).
@@ -147,12 +171,12 @@ S:FontRows{ module = "qol", tab = "fonts", section = "qol.fonts", fonts = {
     if ns.ScrollingText then ns.ScrollingText:ApplyFont() end
 end }
 
--- Controller: the Gamepad mode prompt and rumble (GamepadMode.lua)
+-- Controller: the Gamepad Mode prompt and rumble (GamepadMode.lua)
 S:Row{ key = "qol.gamepadPrompt", half = true, tab = "interface", path = "tweaks.gamepadPrompt" }
 -- the quest tracker's own switch (ObjectiveTracker.lua OT.WantedInMode), with the other gamepad ones;
 -- greyed while FlareUI's tracker is off, since then Blizzard's shows anyway
 S:Row{ key = "qol.padTracker", half = true, tab = "interface", path = "objectivetracker.padBlizzard", reload = true,
-    disabled = function() return not S:GetPath("objectivetracker.enabled") end }
+    disabled = function() return not S:GetPath("objectivetracker.enabled") end, needs = ns.L["Quest Tracker"] }
 -- Rumble: Alerts, Procs, Loss of Control and Whispers as toggles (Gamepad Mode Prompt | Force Blizzard Tracker
 -- stay the pair above)
 local RUMBLE = { { "alerts", "rumbleAlerts" }, { "procs", "rumbleProcs" }, { "control", "rumbleControl" }, { "whispers", "rumbleWhispers" } }

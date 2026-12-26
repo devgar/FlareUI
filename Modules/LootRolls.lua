@@ -345,7 +345,7 @@ end
 -- Every roll the game still waits on you for has a card: one whose start was missed, or whose card went too
 -- early, comes back without a /reload (run on each loot event, and a moment after a roll starts or ends). The
 -- game's list wins, as in Blizzard's own roll frames: a roll marked ended that it still lists after
--- LR.ENDED_TRUST is open again (Awot 12-21: a 4th roll had no card while the game waited on it)
+-- LR.ENDED_TRUST is open again
 LR.ENDED_TRUST = 5
 local function Recover()
     local now = GetTime()
@@ -1864,6 +1864,10 @@ function LR:Init()
         elseif event == "LOOT_HISTORY_CLEAR_HISTORY" then
             wipe(bound)
             wipe(sharedKeys)
+            -- (a roll still open takes its drop again from the next update)
+            for _, s in ipairs(order) do
+                if not s.sample and s.status ~= "done" then s.key, s.drop = nil, nil end
+            end
         elseif event == "INPUT_DEVICE_INTERFACE_TRANSITION" then
             -- into or out of the Gamepad UI: the window steps back or returns (Refresh), once the style is set
             C_Timer.After(0, Refresh)

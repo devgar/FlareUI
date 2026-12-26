@@ -70,6 +70,38 @@ local layoutNames = setmetatable({}, {
 	end
 })
 
+-- FlareUI: a Blizzard preset's name in the stores, always English (PRESET_NAMES), found by its place in Blizzard's
+-- list: the layout itself carries the client's own word. Nil for a layout of the player's
+function lib.PresetName(layout)
+	local presets = Enum and Enum.EditModeLayoutType and Enum.EditModeLayoutType.Preset
+	if not layout or presets == nil or layout.layoutType ~= presets then return nil end
+	for index, info in ipairs(EditModePresetLayoutManager and EditModePresetLayoutManager.presetLayoutInfo or {}) do
+		if info.layoutName == layout.layoutName then return PRESET_NAMES[index] end
+	end
+end
+
+-- FlareUI: a new account layout goes in before the character's own ones, so it can take the number the layout on
+-- screen had. Same number, another name, and the old one still in the list (a rename's isn't: onEditModeLayoutChanged)
+local function otherLayoutSameNumber(layoutInfo)
+	local layouts, was, active = layoutInfo.layouts, lib.activeLayoutName, layoutInfo.activeLayout
+	if not (layouts and was and active) then return false end
+	local first = layouts[1]
+	-- (Blizzard puts its presets in front of this same list once it has read it)
+	local preset = Enum.EditModeLayoutType and Enum.EditModeLayoutType.Preset
+	local withPresets = first and preset ~= nil and first.layoutType == preset
+	local layout = layouts[withPresets and active or active - numPresets()]
+	if active <= numPresets() or not layout or layout.layoutName == was then return false end
+	-- a save still running: this event comes inside it, before the new layout is counted and its spots copied
+	-- (onEditModeLayoutChanged). The game sends another once the layout is on screen
+	local now, cached = C_EditMode.GetLayouts().layouts, lib.layoutCache
+	if #now ~= #cached then return false end
+	for index, other in ipairs(now) do
+		if other.layoutName ~= cached[index].layoutName then return false end
+	end
+	for _, other in ipairs(layouts) do if other.layoutName == was then return true end end
+	return false
+end
+
 local function resetDialogs()
 	if internal.dialog then
 		internal.dialog:Hide()
@@ -577,14 +609,16 @@ local function onEditModeExit()
 end
 
 local function onEditModeChanged(_, layoutInfo)
+	if lib.paused then return end   -- (FlareUI: see lib:SetPaused)
 	local activeLayout = layoutInfo.activeLayout
-	if activeLayout ~= lib.activeLayout then
+	if activeLayout ~= lib.activeLayout or otherLayoutSameNumber(layoutInfo) then
 		lib.activeLayout = activeLayout
 		-- (FlareUI) another layout: nothing of the old one to revert to
 		if internal.ClearReverts then internal.ClearReverts() end
 
 		-- update cache
 		lib.layoutCache = C_EditMode.GetLayouts().layouts
+		lib.activeLayoutName = layoutNames[activeLayout]
 
 		-- trigger callbacks
 		for _, callback in next, lib.anonCallbacksLayout do
@@ -609,16 +643,27 @@ local function onSpecChanged(_, unit)
 end
 
 local function onEditModeLayoutChanged()
+	if lib.paused then return end
 	local layoutInfo = C_EditMode.GetLayouts()
 	local layouts = layoutInfo.layouts
 
 	if #layouts > #lib.layoutCache then
 		-- a layout was created
 
-		for index, layout in next, layouts do
-			if not lib.layoutCache[index] then
+		-- (FlareUI) found by what the list had before, not by its place: a new account layout goes in before
+		-- the character's own ones, so the last place can hold an old layout
+		local known = {}
+		for _, layout in next, lib.layoutCache do
+			local id = (layout.layoutType or 0) .. ':' .. layout.layoutName
+			known[id] = (known[id] or 0) + 1
+		end
+		for index, layout in ipairs(layouts) do
+			local id = (layout.layoutType or 0) .. ':' .. layout.layoutName
+			if (known[id] or 0) > 0 then
+				known[id] = known[id] - 1
+			else
 				for _, callback in next, lib.anonCallbacksCreate do
-					securecallfunction(callback, layout.layoutName, index, lib._layoutCopySource and lib._layoutCopySource.layoutName)
+					securecallfunction(callback, layout.layoutName, index, lib._layoutCopySource and (lib.PresetName(lib._layoutCopySource) or lib._layoutCopySource.layoutName))
 				end
 			end
 		end
@@ -668,6 +713,13 @@ local function onEditModeLayoutChanged()
 
 	lib._layoutCopySource = nil
 	lib.layoutCache = layouts
+end
+
+-- FlareUI: while a layout is written from addon code the game applies it inside that call. Our frames stay
+-- where they are meanwhile (a reload follows at once); resumed, they catch up.
+function lib:SetPaused(paused)
+	lib.paused = paused or nil
+	if not paused then onEditModeChanged(nil, C_EditMode.GetLayouts()) end
 end
 
 do -- deal with hooks and events
@@ -740,11 +792,20 @@ do -- deal with hooks and events
 		end
 	end)
 
-	hooksecurefunc(EditModeManagerFrame, 'ShowNewLayoutDialog', function(_, sourceLayout)
+	hooksecurefunc(EditModeManagerFrame, 'ShowNewLayoutDialog', function(self, sourceLayout)
 		if lib.hookVersion == MINOR then
-			lib._layoutCopySource = sourceLayout
+			-- (FlareUI) New Layout names no source: Blizzard copies the layout on screen
+			lib._layoutCopySource = sourceLayout or (self.GetActiveLayoutInfo and self:GetActiveLayoutInfo()) or nil
 		end
 	end)
+	-- (FlareUI) an imported layout is no copy, even after a New Layout box that was cancelled
+	if EditModeManagerFrame.ShowImportLayoutDialog then
+		hooksecurefunc(EditModeManagerFrame, 'ShowImportLayoutDialog', function()
+			if lib.hookVersion == MINOR then
+				lib._layoutCopySource = nil
+			end
+		end)
+	end
 end
 
 -- custom global callback hook that all addons that add custom dialogs should respond to
