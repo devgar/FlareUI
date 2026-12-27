@@ -143,7 +143,6 @@ local function boot(options)
     _G.FlareUI_UnitFramesAPI = options.api
 
     local ns = {}
-    -- (the target portrait has a test of its own: tests/targetportrait.lua)
     for _, file in ipairs({ "Core.lua", "Modules/RangeLogic.lua", "Modules/RangeBar.lua" }) do
         assert(loadfile(file))("FlareUIPlus", ns)
     end

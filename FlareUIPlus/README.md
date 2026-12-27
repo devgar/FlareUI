@@ -2,18 +2,6 @@
 
 Extras for [FlareUI](https://github.com/malkkav/FlareUI), kept in an addon of their own so FlareUI stays untouched.
 
-## Target portrait
-
-A frame with only the target's portrait, and, for rogues and druids in cat form, the combo points round it.
-No health bar. Round or square, any size, anywhere. Shown while you have a target.
-
-- **Place it** in FlareUI's Edit Mode (one position per layout). Without FlareUI: `/fup portrait pos X Y`.
-- **Edit Mode rows:** Size, Shape, Combo Points, Flip Portrait.
-- **Commands:** `/fup portrait on | off | size N | shape round|square | combo on|off | flip on|off | pos X Y | preview`
-
-Not done yet: fading with FlareUI's groups (FlareUI has no public API for it), clicking the portrait to
-target, other combo-like resources.
-
 ## Range bar
 
 A bar under FlareUI's target frame (`FlareUI_UnitFramesAPI:GetFrame("target")`) showing how far a hostile
@@ -46,10 +34,10 @@ dependency); without either it still runs and is placed by command.
 
 ## Tests
 
-`luajit tests/targetportrait.lua`, `tests/rangelogic.lua`, `tests/rangebar.lua` and `tests/manaonly.lua` stub the client API and drive
+`luajit tests/core.lua`, `tests/rangelogic.lua`, `tests/rangebar.lua` and `tests/manaonly.lua` stub the client API and drive
 the modules with events.
 `./build.sh` writes `dist/FlareUIPlus.zip` (the addon only).
 
 ## Status
 
-Untested in game (the range bar too: only the LuaJIT tests). Interface 16001, as FlareUI.
+The range bar works in game with a druid; other classes and the rest are only covered by the LuaJIT tests. Interface 16001, as FlareUI.

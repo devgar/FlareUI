@@ -134,7 +134,7 @@ jobs:
             echo
             echo "- \`FlareUI-plus-*.zip\`: replaces FlareUI (the CurseForge copy will overwrite it on its next update)."
             echo "- \`FlareUIDev-*.zip\`: installs next to FlareUI; enable only one of the two."
-            echo "- \`FlareUIPlus-*.zip\`: FlareUIPlus $PLUS_VERSION (range bar, target portrait), needs FlareUI or FlareUIDev."
+            echo "- \`FlareUIPlus-*.zip\`: FlareUIPlus $PLUS_VERSION (range bar, mana only), needs FlareUI or FlareUIDev."
             echo
             echo "Built and tested by the sync workflow; not tested in game."
           } > notes.md

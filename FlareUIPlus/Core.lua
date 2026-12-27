@@ -15,14 +15,6 @@ ns.canaccess = canaccessvalue or function() return true end
 -- Saved defaults: what is missing is filled in, what the user set (and any key this version doesn't
 -- know) is left as it is.
 local DEFAULTS = {
-    targetPortrait = {
-        enabled = true,
-        size = 64,
-        shape = "round",   -- round | square
-        combo = true,      -- rogues, and druids in cat form
-        flip = false,      -- the picture turned the other way round
-        positions = {},    -- Edit Mode layout name -> { point, x, y }
-    },
     manaOnly = {
         enabled = true,    -- FlareUI's Power Bar hides while its Druid Mana bar shows
     },
@@ -81,7 +73,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
     end
 end)
 
--- /fup <module> <what>   e.g. /fup portrait size 72
+-- /fup <module> <what>   e.g. /fup mana off
 _G.SLASH_FLAREUIPLUS1 = "/fup"
 -- Only a key of our own in SlashCmdList: never assign the global itself (not even "SlashCmdList =
 -- SlashCmdList or {}"). That write taints the variable, the secure macro code reads it to run /tm and
@@ -94,5 +86,5 @@ SlashCmdList["FLAREUIPLUS"] = function(message)
         module:Slash(rest or "")
         return
     end
-    ns.Print("/fup portrait ...   (/fup portrait help)   |   /fup mana on | off")
+    ns.Print("/fup mana on | off   |   /frz help (range bar)")
 end
