@@ -1,17 +1,15 @@
 # CLAUDE.md: devgar/FlareUI (fork of malkkav/FlareUI)
 
 FlareUI is a UI addon for World of Warcraft: Forever, written in Lua. This is a fork. The upstream author
-said no more features will be accepted, so the fork keeps our own changes. Upstream's own `AGENTS.md` and
+said no more features will be accepted, so our own features live in a companion addon, `FlareUIPlus/`, and FlareUI itself stays upstream's. Upstream's own `AGENTS.md` and
 `CONTRIBUTING.md` still apply to code and tests: read them.
 
 ## Branches (rules)
 
 - `main`: exact mirror of upstream. Only `git merge --ff-only upstream/main`. Never commit here.
-- `pr/visibility-hooks`: `main` + the extension points (what would be proposed upstream). Rebase it on
-  `main`; rewriting is fine here (`git push --force-with-lease`).
-- `plus`: `main` + a merge of `pr/visibility-hooks` + the companion addon `FlareUIPlus/` (its own folder, with its own history; see
-  below). Update it by **merging** `main` and `pr/*`, never by rebasing: releases are tagged here. Never merge
-  `plus` into `pr/*`.
+- `plus`: `main` + the companion addon `FlareUIPlus/` (its own folder, with its own history; see below) + this
+  fork's tools. FlareUI's own files are upstream's here too: put a new feature in FlareUIPlus, and ask before
+  patching FlareUI. Update it by **merging** `main`, never by rebasing: releases are tagged here.
 - Do not push to `malkkav/FlareUI`. Do not open issues or PRs upstream unless asked.
 - Do not create tags unless asked. The sync workflow creates the `plus-<version>` pre-release tags itself;
   upstream's `release.yml` (fires on any tag), `localization.yml` and `discord-changelog.yml` are disabled in
@@ -22,7 +20,7 @@ said no more features will be accepted, so the fork keeps our own changes. Upstr
 ## Syncing with upstream
 
 `.github/workflows/sync-upstream.yml` (on `plus`) does this every day at 05:17 UTC and from the Actions tab:
-`tools/sync-upstream.sh` updates the three branches and runs the tests, then the workflow pushes them in one
+`tools/sync-upstream.sh` updates both branches and runs the tests, then the workflow pushes them in one
 atomic push, attaches `FlareUI-plus-*.zip`, `FlareUIDev-*.zip` and `FlareUIPlus-*.zip` (`tools/install.ps1
 -BuildTo`) to the run and to a pre-release, and closes the issue below. A push to `plus` that changes
 `FlareUIPlus/` runs it too, so FlareUIPlus gets a pre-release (`plus-<version>.2`, ...) on its own. If a conflict, a test or the push stops it, nothing is pushed and
@@ -33,26 +31,24 @@ By hand (or `bash tools/sync-upstream.sh` in Git Bash, which rebuilds the branch
 
     git fetch --no-tags upstream
     git checkout main && git merge --ff-only upstream/main && git push origin main
-    git checkout pr/visibility-hooks && git rebase main     # run the tests, then push --force-with-lease
-    git checkout plus && git merge main && git merge pr/visibility-hooks    # run the tests
+    git checkout plus && git merge main    # run the tests, then push
 
 `git config rerere.enabled true` is on.
 
 **Keep out of upstream's files where we can**, so a sync only conflicts where upstream changes the same code:
-- Our tests live in files of their own (`tools/tests/visibility-hooks.lua` on `pr/visibility-hooks`;
-  `unitframes-player-mirror.lua` on `plus`), each starting with a copy of the setup of
-  the upstream test it came from. Never add blocks to upstream's test files. If upstream changes a fixture and
-  one of ours breaks, fix our copy of the setup.
+- Our tests live in files of their own (`tools/tests/unitframes-player-mirror.lua`, which starts with a copy of
+  the setup of the upstream test it came from; the rest in `FlareUIPlus/tests/`). Never add blocks to upstream's test files. If upstream changes a fixture and
+  ours breaks, fix our copy of the setup.
 - `Locales/enUS.lua` stays upstream's, byte for byte: never add our phrases. It only feeds upstream's
   CurseForge upload and isn't packaged; `L["..."]` falls back to the English key, so our phrases still show.
 - After a sync, `tools/tests/visibility-fades.lua`, `tools/tests/unitframes-live.lua` and `Locales/enUS.lua`
-  must be identical to `main` on both branches (`git diff --stat main -- <file>` prints nothing).
+  must be identical to `main` (`git diff --stat main -- <file>` prints nothing).
 
 ## Tests
 
 Needs a LuaJIT binary on PATH: `mise install` provides it per user from `mise.toml` (no system install), then
 run the loop inside `mise exec -- pwsh` or call `mise exec -- luajit`. `mise.toml` only exists on `plus`: on
-`pr/visibility-hooks` use `mise exec luajit@2.1.1744318430 -- luajit` (or `mise use -g` it once). Each file in `tools/tests/` prints a PASS
+`main` use `mise exec luajit@2.1.1744318430 -- luajit` (or `mise use -g` it once). Each file in `tools/tests/` prints a PASS
 line or exits non-zero:
 
     Get-ChildItem tools/tests/*.lua | Where-Object Name -ne 'perf-helpers.lua' |
@@ -63,14 +59,14 @@ On `plus`, FlareUIPlus's tests run from its folder too (the sync script runs the
     Push-Location FlareUIPlus; Get-ChildItem tests/*.lua |
         ForEach-Object { luajit $_.FullName; if ($LASTEXITCODE) { "FAILED: $($_.Name)" } }; Pop-Location
 
-All of them must pass on `pr/visibility-hooks` and on `plus` before anything is pushed.
+All of them must pass on `plus` before anything is pushed.
 
 ## FlareUIPlus (companion addon, `plus` only)
 
 `FlareUIPlus/` is a separate addon (`AddOns\FlareUIPlus`: range bar, mana only, Mirror Bars on the
 Player frame) that uses FlareUI's
 public API (`API.md`). It was added with `git subtree add`, so its history is in `plus`; the old local clone
-is only an archive now. It never goes to `main` or `pr/*`, and the FlareUI and FlareUIDev builds leave it out.
+is only an archive now. It never goes to `main`, and the FlareUI and FlareUIDev builds leave it out.
 Its version is in `FlareUIPlus/FlareUIPlus.toc` (ours, change it when releasing it). Its rules: no taint (never
 assign a game global such as `SlashCmdList`), respect secret values and combat restrictions, tests in
 `FlareUIPlus/tests/`. `Modules/PlayerMirror.lua` uses FlareUI internals (the `FlareUI` global), so its test,

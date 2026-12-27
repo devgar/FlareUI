@@ -1,6 +1,6 @@
 # This fork only (devgar/FlareUI, lives on plus, the default branch): once a day, and by hand from the
-# Actions tab, brings malkkav/FlareUI's main into main, pr/visibility-hooks and plus as CLAUDE.md says
-# (tools/sync-upstream.sh), runs the tests on both branches and only then pushes the three at once.
+# Actions tab, brings malkkav/FlareUI's main into main and plus as CLAUDE.md says
+# (tools/sync-upstream.sh), runs the tests and only then pushes both at once.
 # Then it builds FlareUI (plus), FlareUIDev and FlareUIPlus, attaches the zips to the run and to a GitHub
 # pre-release tagged plus-<version>. A push to plus that changes FlareUIPlus/ runs it too (as "force"), so
 # FlareUIPlus gets a release (plus-<version>.2, ...) without waiting for upstream. If anything stops it,
@@ -55,7 +55,7 @@ jobs:
         with:
           luaVersion: "luajit-2.1"
 
-      - name: Sync main, pr/visibility-hooks and plus (tests, no push)
+      - name: Sync main and plus (tests, no push)
         id: sync
         env:
           FORCE: ${{ github.event_name == 'push' || inputs.force || 'false' }}
@@ -82,13 +82,10 @@ jobs:
           echo "plus_version=$plus" >> "$GITHUB_OUTPUT"
           echo "dir=$out" >> "$GITHUB_OUTPUT"
 
-      - name: Push the three branches at once
+      - name: Push both branches at once
         if: steps.sync.outputs.changed == 'true'
-        env:
-          OLD_PR: ${{ steps.sync.outputs.old_pr }}
         run: |
-          if ! git push --atomic --force-with-lease="pr/visibility-hooks:$OLD_PR" origin \
-                main:main pr/visibility-hooks:pr/visibility-hooks plus:plus 2>push.err; then
+          if ! git push --atomic origin main:main plus:plus 2>push.err; then
             cat push.err
             {
               echo "The sync passed its tests but the push was refused:"
@@ -130,7 +127,7 @@ jobs:
             n=$((n + 1)); tag="plus-$VERSION.$n"
           done
           {
-            echo "FlareUI $VERSION from upstream, with this fork's additions (plus at $(git rev-parse --short HEAD))."
+            echo "FlareUI $VERSION as upstream has it, and this fork's companion addon FlareUIPlus (plus at $(git rev-parse --short HEAD))."
             echo
             echo "- \`FlareUI-plus-*.zip\`: replaces FlareUI (the CurseForge copy will overwrite it on its next update)."
             echo "- \`FlareUIDev-*.zip\`: installs next to FlareUI; enable only one of the two."
