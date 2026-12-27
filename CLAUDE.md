@@ -9,8 +9,8 @@ said no more features will be accepted, so the fork keeps our own changes. Upstr
 - `main`: exact mirror of upstream. Only `git merge --ff-only upstream/main`. Never commit here.
 - `pr/visibility-hooks`: `main` + the extension points (what would be proposed upstream). Rebase it on
   `main`; rewriting is fine here (`git push --force-with-lease`).
-- `plus`: `main` + a merge of `pr/visibility-hooks` + Linked Group (`Modules/VisibilityLink.lua`) + Mirror
-  Bars on the Player frame + the companion addon `FlareUIPlus/` (its own folder, with its own history; see
+- `plus`: `main` + a merge of `pr/visibility-hooks` + Mirror Bars on the Player
+  frame + the companion addon `FlareUIPlus/` (its own folder, with its own history; see
   below). Update it by **merging** `main` and `pr/*`, never by rebasing: releases are tagged here. Never merge
   `plus` into `pr/*`.
 - Do not push to `malkkav/FlareUI`. Do not open issues or PRs upstream unless asked.
@@ -41,7 +41,7 @@ By hand (or `bash tools/sync-upstream.sh` in Git Bash, which rebuilds the branch
 
 **Keep out of upstream's files where we can**, so a sync only conflicts where upstream changes the same code:
 - Our tests live in files of their own (`tools/tests/visibility-hooks.lua` on `pr/visibility-hooks`;
-  `visibility-link.lua` and `unitframes-player-mirror.lua` on `plus`), each starting with a copy of the setup of
+  `unitframes-player-mirror.lua` on `plus`), each starting with a copy of the setup of
   the upstream test it came from. Never add blocks to upstream's test files. If upstream changes a fixture and
   one of ours breaks, fix our copy of the setup.
 - `Locales/enUS.lua` stays upstream's, byte for byte: never add our phrases. It only feeds upstream's
@@ -68,7 +68,7 @@ All of them must pass on `pr/visibility-hooks` and on `plus` before anything is 
 
 ## FlareUIPlus (companion addon, `plus` only)
 
-`FlareUIPlus/` is a separate addon (`AddOns\FlareUIPlus`: range bar, target portrait) that uses FlareUI's
+`FlareUIPlus/` is a separate addon (`AddOns\FlareUIPlus`: range bar, mana only) that uses FlareUI's
 public API (`API.md`). It was added with `git subtree add`, so its history is in `plus`; the old local clone
 is only an archive now. It never goes to `main` or `pr/*`, and the FlareUI and FlareUIDev builds leave it out.
 Its version is in `FlareUIPlus/FlareUIPlus.toc` (ours, change it when releasing it). Its rules: no taint (never
