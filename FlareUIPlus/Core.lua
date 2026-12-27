@@ -86,5 +86,5 @@ SlashCmdList["FLAREUIPLUS"] = function(message)
         module:Slash(rest or "")
         return
     end
-    ns.Print("/fup mana on | off   |   /frz help (range bar)")
+    ns.Print("/fup mana on | off   |   /fup mirror on | off   |   /frz help (range bar)")
 end

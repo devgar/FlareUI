@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: FlareUI Plus
-## Notes: Extras for FlareUI: a range bar under the target frame, and only the mana bar in druid forms.
+## Notes: Extras for FlareUI: a range bar under the target frame, only the mana bar in druid forms, and Mirror Bars on the Player frame.
 ## Version: 0.1.0
 ## Category: User Interface
 ## SavedVariables: FlareUIPlusDB
@@ -10,3 +10,4 @@ Core.lua
 Modules\RangeLogic.lua
 Modules\RangeBar.lua
 Modules\ManaOnly.lua
+Modules\PlayerMirror.lua

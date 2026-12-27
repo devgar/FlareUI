@@ -217,7 +217,7 @@ UF.POWER_FALLBACK = POWER_FALLBACK   -- (UF.PaletteColor, above)
 -- Unit definitions. `driver` is the visibility condition; player is always shown.
 local UNITS = {
     player = {
-        key = "Player", label = L["Player"], order = 1, auras = true, portrait = true, mirrorOption = true,
+        key = "Player", label = L["Player"], order = 1, auras = true, portrait = true,
         blizzard = { "PlayerFrame" },
         -- its own cast bar: the Cast Bar switch in Edit Mode (off by default), apart from the FlareUI Player Cast Bar
         castbar = true,
@@ -7624,7 +7624,7 @@ local function BuildSettings(unit)
                 return (unit == "targettarget" or unit == "focustarget") and db and db.simpleTargetOf and true or false
             end }
     end
-    -- the player frame and the target-of frames offer it too (info.mirrorOption)
+    -- target of target and target of focus offer it too (info.mirrorOption)
     if info.mirrorable or info.mirrorOption then
         -- flips text order and bar fill so the frame faces the player frame
         settings[#settings + 1] = { name = L["Mirror Bars"], kind = LEM.SettingType.Checkbox, default = defaults.mirror or false, get = function() local u = GetUnitDb(unit); return u and u.mirror or false end,

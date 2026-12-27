@@ -1,5 +1,6 @@
--- Mirror Bars on the Player frame (this fork; kept out of unitframes-live.lua so syncing with upstream
--- never conflicts there). The setup is that file's.
+-- FlareUIPlus's Mirror Bars on the Player frame (FlareUIPlus/Modules/PlayerMirror.lua) against the real
+-- Modules/UnitFrames.lua: it leans on parts of FlareUI that are no public API, so a sync that moves them
+-- fails here. The setup is unitframes-live.lua's (this fork; kept out of that file).
 local H = dofile("tools/tests/perf-helpers.lua")
 local playerDb = {
     enabled = true, width = 220, height = 46, powerHeight = 12, showLevel = true,
@@ -166,6 +167,11 @@ function editMode:AddFrameSettings(frame, rows)
     if type(rows) == "function" then rows = rows(frame) end -- builders, as the library builds them
     settings[frame] = rows
 end
+function editMode:ExtendFrameSettings(frame, rows)
+    if not settings[frame] then return false end
+    for _, row in ipairs(type(rows) == "function" and rows(frame) or rows) do table.insert(settings[frame], row) end
+    return true
+end
 function editMode:AddSelectionArea() end
 function editMode:GetActiveLayoutName() return "Modern" end
 function editMode:RegisterCallback(event, callback) callbacks[event] = callback end
@@ -194,6 +200,22 @@ UF:Init()
 local player, target = UF:GetUnitButton("player"), UF:GetUnitButton("target")
 assert(UF.initialized and moduleEvents.PLAYER_REGEN_ENABLED and not UF:GetUnitButton("focus"))
 
+-- the addon, as the game loads it after FlareUI
+local plus, said = { modules = {} }, nil
+function plus:RegisterModule(name, module) self.modules[name] = module end
+function plus.Print(message) said = message end
+do
+    for _, row in ipairs(settings[player]) do
+        assert(row.name ~= "Mirror Bars", "FlareUI offers it on the Player frame itself now: PlayerMirror.lua can go")
+    end
+    env.FlareUI = ns
+    env._G = env._G or env
+    local chunk = assert(loadfile("FlareUIPlus/Modules/PlayerMirror.lua"))
+    setfenv(chunk, env)
+    chunk("FlareUIPlus", plus)
+    plus.modules.mirror:Init()
+end
+
 -- Mirror Bars on the player frame: off to start (nothing changes for a saved layout); on, the bars fill
 -- from the right and both sparks cross the other way
 do
@@ -201,6 +223,8 @@ do
         for _, setting in ipairs(settings[frame]) do if setting.name == name then return setting end end
     end
     local mirror = assert(row(player, "Mirror Bars"), "the player frame offers Mirror Bars")
+    local portrait = assert(row(player, "Mirror Portrait"))
+    assert(portrait.hidden() and portrait.get() == true, "no portrait: no Mirror Portrait")
     assert(mirror.default == false and mirror.get() == false and playerDb.mirror == nil)
     assert(not player.Health:GetReverseFill() and not player.Power:GetReverseFill())
     assert(row(target, "Mirror Bars").get() == true, "the target frame keeps its own")
@@ -232,7 +256,41 @@ do
     assert(not player.FsrSpark:IsShown())
     mirror.set("Modern", false)
     assert(playerDb.mirror == false and not player.Health:GetReverseFill() and not player.Power:GetReverseFill())
+    -- /fup mirror, and not in a fight
+    local mirrorSlash = plus.modules.mirror
+    mirrorSlash:Slash("on")
+    assert(playerDb.mirror == true and player.Health:GetReverseFill() and said:find("now on", 1, true))
+    ui.combat = true
+    mirrorSlash:Slash("off")
+    assert(playerDb.mirror == true and said:find("combat"), "left alone in a fight")
+    ui.combat = false
+    mirrorSlash:Slash("off")
+    assert(playerDb.mirror == false and not player.Health:GetReverseFill())
+    -- the portrait row: on is saved as nothing, as FlareUI saves it
+    mirror.set("Modern", true)
+    playerDb.portrait = "3d"
+    assert(not portrait.hidden())
+    portrait.set("Modern", false)
+    assert(playerDb.mirrorPortrait == false and portrait.get() == false)
+    portrait.set("Modern", true)
+    assert(playerDb.mirrorPortrait == nil and portrait.get() == true)
+    -- attached once, however often the world loads
+    local count = #settings[player]
+    ui:emit("PLAYER_ENTERING_WORLD")
+    assert(#settings[player] == count, "no second row")
     ui.time = saved
+end
+
+-- without FlareUI, or with its unit frames off: no error, and it says so
+do
+    local saved = env.FlareUI
+    for _, flare in ipairs({ false, { UnitFrames = {} } }) do
+        env.FlareUI = flare or nil
+        plus.modules.mirror:Init()
+        plus.modules.mirror:Slash("on")
+        assert(said:find("not on"))
+    end
+    env.FlareUI = saved
 end
 
 print("PASS: the Player frame offers Mirror Bars: bars and sparks run from the right")

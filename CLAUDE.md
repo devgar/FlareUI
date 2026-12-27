@@ -9,8 +9,7 @@ said no more features will be accepted, so the fork keeps our own changes. Upstr
 - `main`: exact mirror of upstream. Only `git merge --ff-only upstream/main`. Never commit here.
 - `pr/visibility-hooks`: `main` + the extension points (what would be proposed upstream). Rebase it on
   `main`; rewriting is fine here (`git push --force-with-lease`).
-- `plus`: `main` + a merge of `pr/visibility-hooks` + Mirror Bars on the Player
-  frame + the companion addon `FlareUIPlus/` (its own folder, with its own history; see
+- `plus`: `main` + a merge of `pr/visibility-hooks` + the companion addon `FlareUIPlus/` (its own folder, with its own history; see
   below). Update it by **merging** `main` and `pr/*`, never by rebasing: releases are tagged here. Never merge
   `plus` into `pr/*`.
 - Do not push to `malkkav/FlareUI`. Do not open issues or PRs upstream unless asked.
@@ -68,12 +67,14 @@ All of them must pass on `pr/visibility-hooks` and on `plus` before anything is 
 
 ## FlareUIPlus (companion addon, `plus` only)
 
-`FlareUIPlus/` is a separate addon (`AddOns\FlareUIPlus`: range bar, mana only) that uses FlareUI's
+`FlareUIPlus/` is a separate addon (`AddOns\FlareUIPlus`: range bar, mana only, Mirror Bars on the
+Player frame) that uses FlareUI's
 public API (`API.md`). It was added with `git subtree add`, so its history is in `plus`; the old local clone
 is only an archive now. It never goes to `main` or `pr/*`, and the FlareUI and FlareUIDev builds leave it out.
 Its version is in `FlareUIPlus/FlareUIPlus.toc` (ours, change it when releasing it). Its rules: no taint (never
 assign a game global such as `SlashCmdList`), respect secret values and combat restrictions, tests in
-`FlareUIPlus/tests/`.
+`FlareUIPlus/tests/`. `Modules/PlayerMirror.lua` uses FlareUI internals (the `FlareUI` global), so its test,
+`tools/tests/unitframes-player-mirror.lua`, runs it against the real `Modules/UnitFrames.lua`.
 
 ## A test copy that lives next to the original
 

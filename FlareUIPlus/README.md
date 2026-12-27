@@ -27,6 +27,14 @@ is up. The Power Bar returns in caster form; both show in Edit Mode. Needs both 
 
 - **Commands:** `/fup mana on | off`
 
+## Mirror Bars on the Player frame
+
+FlareUI offers Mirror Bars on the target and focus frames; this adds the same switch (and Mirror Portrait) to the
+Player frame, at the end of its Edit Mode dialog. The choice is saved in FlareUI's own profile, so it stays with
+or without this addon. It uses FlareUI's global table, not its public API: an update of FlareUI can break it.
+
+- **Commands:** `/fup mirror on | off`
+
 ## Install
 
 Copy the `FlareUIPlus` folder into `Interface/AddOns/`. It works with FlareUI or FlareUIDev loaded (optional
@@ -35,7 +43,8 @@ dependency); without either it still runs and is placed by command.
 ## Tests
 
 `luajit tests/core.lua`, `tests/rangelogic.lua`, `tests/rangebar.lua` and `tests/manaonly.lua` stub the client API and drive
-the modules with events.
+the modules with events. Mirror Bars is tested against FlareUI's real unit frames:
+`tools/tests/unitframes-player-mirror.lua`, run from the root of FlareUI's repository.
 `./build.sh` writes `dist/FlareUIPlus.zip` (the addon only).
 
 ## Status
