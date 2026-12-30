@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: FlareUI
-## Version: 7.4.9
+## Version: 7.4.10
 ## Author: Malkkav
 ## X-Curse-Project-ID: 1718307
 ## X-Wago-ID: O67bb0N3
@@ -96,6 +96,7 @@ Modules\CooldownManager.lua
 Modules\TrainerSpells.lua
 Modules\BuffReminders.lua
 Modules\Minimap.lua
+Modules\Biomes.lua
 Modules\MinimapBag.lua
 Modules\MinimapEye.lua
 Modules\MinimapVehicle.lua
